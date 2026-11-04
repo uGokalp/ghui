@@ -1016,6 +1016,10 @@ func TestLineComments(t *testing.T) {
 	if err != nil || c.Kind != CommentInline || !c.OldSide || c.Line != 11 {
 		t.Errorf("comment = %+v, %v", c, err)
 	}
+	c, err = decodeAddedComment(`{"node_id":"IC_1","body":":(","user":{"login":"me","avatar_url":"https://avatars.githubusercontent.com/u/1?v=4","type":"User"}}`)
+	if err != nil || c.AuthorAvatar != "https://avatars.githubusercontent.com/u/1?v=4" || c.AuthorBot {
+		t.Errorf("a posted comment should keep its author's picture: %+v, %v", c, err)
+	}
 }
 
 func TestDecodeInbox(t *testing.T) {

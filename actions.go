@@ -331,12 +331,10 @@ func addCommentArgs(repo Repository, number int, body string) ([]string, error) 
 
 func decodeAddedComment(source string) (Comment, error) {
 	var r struct {
-		NodeID    string `json:"node_id"`
-		Body      string `json:"body"`
-		CreatedAt string `json:"created_at"`
-		User      struct {
-			Login string `json:"login"`
-		} `json:"user"`
+		NodeID    string   `json:"node_id"`
+		Body      string   `json:"body"`
+		CreatedAt string   `json:"created_at"`
+		User      restUser `json:"user"`
 	}
 	if err := json.Unmarshal([]byte(source), &r); err != nil {
 		return Comment{}, fmt.Errorf("Could not read GitHub’s comment response: %v", err)
@@ -345,8 +343,17 @@ func decodeAddedComment(source string) (Comment, error) {
 	if r.NodeID == "" {
 		return Comment{}, restMessage(source, "GitHub did not confirm that the comment was posted.")
 	}
-	return Comment{ID: r.NodeID, Body: r.Body, CreatedAt: r.CreatedAt, Author: r.User.Login}, nil
+	return Comment{ID: r.NodeID, Body: r.Body, CreatedAt: r.CreatedAt, Author: r.User.Login, AuthorAvatar: r.User.AvatarURL, AuthorBot: r.User.bot()}, nil
 }
+
+// restUser is a comment's author in GitHub's REST responses.
+type restUser struct {
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatar_url"`
+	Type      string `json:"type"`
+}
+
+func (u restUser) bot() bool { return u.Type == "Bot" }
 
 func addComment(repo Repository, number int, body string) (Comment, error) {
 	args, err := addCommentArgs(repo, number, body)

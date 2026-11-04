@@ -146,17 +146,14 @@ func addLineComment(repo Repository, number int, commit, path string, line int, 
 
 func decodeLineComment(source string) (Comment, error) {
 	var r struct {
-		NodeID    string `json:"node_id"`
-		Body      string `json:"body"`
-		CreatedAt string `json:"created_at"`
-		HTMLURL   string `json:"html_url"`
-		Path      string `json:"path"`
-		Line      int    `json:"line"`
-		Side      string `json:"side"`
-		User      struct {
-			Login     string `json:"login"`
-			AvatarURL string `json:"avatar_url"`
-		} `json:"user"`
+		NodeID    string   `json:"node_id"`
+		Body      string   `json:"body"`
+		CreatedAt string   `json:"created_at"`
+		HTMLURL   string   `json:"html_url"`
+		Path      string   `json:"path"`
+		Line      int      `json:"line"`
+		Side      string   `json:"side"`
+		User      restUser `json:"user"`
 	}
 	if err := json.Unmarshal([]byte(source), &r); err != nil {
 		return Comment{}, fmt.Errorf("Could not read GitHub’s comment response: %v", err)
@@ -164,7 +161,7 @@ func decodeLineComment(source string) (Comment, error) {
 	if r.NodeID == "" {
 		return Comment{}, restMessage(source, "GitHub did not confirm that the comment was posted.")
 	}
-	return Comment{ID: r.NodeID, Body: r.Body, CreatedAt: r.CreatedAt, Author: r.User.Login, AuthorAvatar: r.User.AvatarURL,
+	return Comment{ID: r.NodeID, Body: r.Body, CreatedAt: r.CreatedAt, Author: r.User.Login, AuthorAvatar: r.User.AvatarURL, AuthorBot: r.User.bot(),
 		Kind: CommentInline, Path: r.Path, Line: r.Line, OldSide: r.Side == "LEFT", URL: r.HTMLURL}, nil
 }
 
