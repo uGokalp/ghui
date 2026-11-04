@@ -38,11 +38,14 @@ fmt:
 app:
     go tool mygo build
 
-# Install Github.app into ~/Applications
+# Install Github.app into ~/Applications, and the ghui command into ~/.local/bin
 install: app
-    mkdir -p ~/Applications
+    mkdir -p ~/Applications ~/.local/bin
     rm -rf ~/Applications/Github.app
     cp -R build/darwin-$(go env GOARCH)/Github.app ~/Applications/
+    @if [ -e ~/.local/bin/ghui ] && [ ! -L ~/.local/bin/ghui ]; then echo "~/.local/bin/ghui exists and is not ghui's link; left as it is"; exit 1; fi
+    ln -sf ~/Applications/Github.app/Contents/MacOS/Github ~/.local/bin/ghui
+    @echo "ghui is $(command -v ghui || echo '~/.local/bin/ghui: add ~/.local/bin to PATH')"
 
 clean:
     rm -rf build

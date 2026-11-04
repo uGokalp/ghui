@@ -41,8 +41,10 @@ func (a *App) view(c *ui.Context) {
 		c.Toast(a.toast)
 		a.toast = ""
 	}
+	a.trackPage()
+	a.typingNow = a.typing(c)
 	a.shortcuts(c)
-	row := ui.Row(c).Fill().AlignItems(ui.Stretch)
+	row := ui.Row(c).Fill().AlignItems(ui.Stretch).HandleInput(a.swipeInput)
 	backdrop(c, row, pal)
 	row.Children(func() {
 		a.sidebar(c, pal)
@@ -198,7 +200,7 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 			loading, tip = a.detailLoading, "Refresh "+strings.ToLower(a.kind.Singular())+" and comments"+refresh
 		}
 		if a.activeIssue > 0 {
-			iconButton(c, iconBack, "Back to "+a.kind.Label()+a.hint("back")).OnClick(a.closeIssue)
+			iconButton(c, iconBack, either(a.canGoBack(), "Back", "Back to "+a.kind.Label())+a.hint("back")).OnClick(a.historyBack)
 		}
 		switch {
 		case a.activeIssue == 0 && a.inboxShown:

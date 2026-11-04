@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -120,15 +121,68 @@ func TestConversationAndFilesKeys(t *testing.T) {
 	if !a.diffVisible {
 		t.Error("⌘E should switch to the files")
 	}
-	a.ws.density = 0
 	tt.Key(ui.Cmd, ui.KeyBracketLeft)
 	tt.Frame()
-	tt.Key(ui.Cmd, ui.KeyBracketLeft)
+	if a.diffVisible || a.activeIssue != 7 {
+		t.Errorf("⌘[ should go back to the conversation: files %v, open %d", a.diffVisible, a.activeIssue)
+	}
+	tt.Key(ui.Cmd, ui.KeyBracketRight)
+	tt.Frame()
+	if !a.diffVisible {
+		t.Error("⌘] should go forward to the files")
+	}
+	a.ws.density = 0
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyD)
 	tt.Frame()
 	if a.activeIssue != 0 || !a.compact() {
-		t.Errorf("back twice then ⌘⇧D: open %d density %d", a.activeIssue, a.ws.density)
+		t.Errorf("Escape twice then ⌘⇧D: open %d density %d", a.activeIssue, a.ws.density)
+	}
+}
+
+func TestHistoryAndSwipe(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": ""}}
+	f.install(t)
+	a, _ := testApp(t, KindPRs)
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	a.openReference(7, KindPRs)
+	tt.Frame()
+	a.openReference(9, KindPRs)
+	tt.Frame()
+	if len(a.backPages) != 2 || a.backPages[1].number != 7 {
+		t.Fatalf("history = %+v", a.backPages)
+	}
+	at := a.swiping.last
+	sweep := func(dx float32) {
+		at = at.Add(time.Second)
+		for k := 0; k < 8; k++ {
+			at = at.Add(16 * time.Millisecond)
+			a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: dx, Precise: true, Time: at})
+		}
+		tt.Frame()
+	}
+	sweep(-30)
+	if a.activeIssue != 7 {
+		t.Errorf("a swipe right should go back to #7: open %d", a.activeIssue)
+	}
+	sweep(30)
+	if a.activeIssue != 9 {
+		t.Errorf("a swipe left should go forward to #9: open %d", a.activeIssue)
+	}
+	a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: -30, DY: 200, Precise: true, Time: at.Add(time.Second)})
+	if a.activeIssue != 9 {
+		t.Error("scrolling down should not go back")
+	}
+	a.goBack()
+	tt.Frame()
+	a.goBack()
+	tt.Frame()
+	if a.activeIssue != 0 || !a.canGoForward() {
+		t.Errorf("back to the list: open %d, forward %v", a.activeIssue, a.forwardPages)
 	}
 }
 

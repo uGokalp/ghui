@@ -145,6 +145,15 @@ type App struct {
 	guideStop  int
 	guideList  ui.ListState
 	guideFiles map[string]*diffFile
+
+	// backPages and forwardPages are the tab's history, around lastPage,
+	// the page it shows; travelTo is the page back or forward goes to.
+	backPages, forwardPages []page
+	lastPage                page
+	pageSeen                bool
+	travelTo                *page
+	swiping                 swipe
+	typingNow               bool
 	// commentKind and commentBody describe the comment being posted.
 	commentKind ItemKind
 	commentBody string
@@ -1140,7 +1149,21 @@ func (a *App) submitOpenPR() {
 	a.openReference(number, KindPRs)
 }
 
+// back closes the palette or a dialog, else goes back a page.
 func (a *App) back() {
+	switch {
+	case a.pal.open:
+		a.pal.open = false
+	case a.openPRVisible:
+		a.openPRVisible = false
+	default:
+		a.historyBack()
+	}
+}
+
+// up closes the palette or a dialog, else goes from the files to the
+// conversation, and from an item to its list.
+func (a *App) up() {
 	switch {
 	case a.pal.open:
 		a.pal.open = false
