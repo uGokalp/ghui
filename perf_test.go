@@ -67,13 +67,16 @@ func TestDiffScrollPerf(t *testing.T) {
 		}
 		tt.Advance(16 * time.Millisecond)
 	}
-	var total time.Duration
+	var total, built time.Duration
 	for _, f := range frames {
 		total += f.d
+		built += f.build
 	}
+	n := time.Duration(len(frames))
 	t.Logf("%d frames to the end", len(frames))
 	sort.Slice(frames, func(i, j int) bool { return frames[i].build > frames[j].build })
-	t.Logf("mean %v", total/time.Duration(len(frames)))
+	t.Logf("build mean %v, p95 %v, worst %v", built/n, frames[len(frames)/20].build, frames[0].build)
+	t.Logf("frame mean %v, with the headless software rasterizer", total/n)
 	for _, f := range frames[:12] {
 		t.Logf("frame %d: %v (build %v) at file %d %s (+%d)", f.i, f.d, f.build, f.file, a.diffFiles[f.file].name, a.diffFiles[f.file].added)
 	}
