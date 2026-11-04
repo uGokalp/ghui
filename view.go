@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,7 +76,6 @@ func labelColor(color string) ui.Color {
 func (a *App) listView(c *ui.Context, pal *palette) {
 	visible := a.visibleIssues()
 	items := a.kind.Plural()
-	a.listHeader(c, pal, visible)
 	if a.chatgptReviewError != "" || a.err != "" {
 		ui.Column(c).Padding(8, 14, 0).Gap(8).Children(func() {
 			if a.chatgptReviewError != "" {
@@ -86,14 +86,28 @@ func (a *App) listView(c *ui.Context, pal *palette) {
 			}
 		})
 	}
-	a.issueList(c, visible)
-	a.listFooter(c, pal, visible)
+	// The rows scroll under the filter bar and the footer, which float on
+	// them as glass.
+	ui.Box(c).Grow(1).MinHeight(0).Children(func() {
+		a.issueList(c, visible)
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(listBarH).PassThrough().
+			Material(glass.ScrollEdge{Hard: true, Background: pal.card})
+		ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(footerH).PassThrough().
+			Material(glass.ScrollEdge{Hard: true, Bottom: true, Background: pal.card})
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Children(func() { a.listHeader(c, pal, visible) })
+		ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Children(func() { a.listFooter(c, pal, visible) })
+	})
 }
+
+const (
+	listBarH = 46
+	footerH  = 40
+)
 
 func (a *App) listHeader(c *ui.Context, pal *palette, visible []Issue) {
 	items := a.kind.Plural()
 	kind := a.kind.Label()
-	ui.Row(c).Gap(8).Padding(8, 12, 8, 16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.divider).Children(func() {
+	ui.Row(c).Height(listBarH).Gap(8).Padding(0, 12, 0, 16).AlignItems(ui.Center).Children(func() {
 		all := a.allVisibleSelected(visible)
 		if ui.Checkbox(c, &all, "").Label("Select all").Tooltip("Select all shown").Changed() {
 			a.toggleAll()
@@ -138,7 +152,7 @@ func (a *App) issueList(c *ui.Context, visible []Issue) {
 	now := time.Now()
 	ui.List(c, state, len(visible), func(i int) {
 		a.issueRow(c, visible[i], now)
-	}).Grow(1).Children(func() {
+	}).Fill().Padding(listBarH, 0, footerH, 0).ScrollbarInsets(listBarH, 0, footerH, 0).Children(func() {
 		if len(visible) > 0 {
 			return
 		}
@@ -441,7 +455,7 @@ func (a *App) listFooter(c *ui.Context, pal *palette, visible []Issue) {
 		status += " · Could not save " + items + " locally"
 	}
 	// A fixed height, so that its button coming and going moves nothing.
-	ui.Row(c).Height(40).Shrink(0).Padding(0, 10, 0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.divider).Children(func() {
+	ui.Row(c).Height(footerH).Shrink(0).Padding(0, 10, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 		text := ui.Text(c, status).FontSize(11.5).TextColor(t.TextMuted).Grow(1).Shrink(1).SingleLine().FontFeatures("tnum")
 		if a.storageError != "" {
 			text.Tooltip(a.storageError)
@@ -488,7 +502,6 @@ func (a *App) openPRDialog(c *ui.Context) {
 // filterMenu is a drop-down of the list's bar as GitHub draws it: a quiet
 // label and a caret, which reads as chosen once it filters.
 func filterMenu(c *ui.Context, name string, value *string, options []string, svg *ui.SVG, tip string) ui.Element {
-	t := c.Theme()
 	pal := paletteFor(c)
 	sel := ui.SelectBase(c.Key("filter_"+name), value)
 	b := sel.Trigger.Height(28).Padding(0, 8).Gap(6).Radius(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).
@@ -510,8 +523,7 @@ func filterMenu(c *ui.Context, name string, value *string, options []string, svg
 		ui.Icon(c, iconCaret).Size(12, 12).Shrink(0)
 	})
 	sel.Popup(func(panel ui.Element) {
-		panel.Margin(4, 0, 0, 0).Padding(4).Radius(10).Background(t.Background).Border(1, t.Border).
-			Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.18))
+		panel.Margin(4, 0, 0, 0).Padding(5).Radius(14).Material(glass.Glass{}).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.12))
 		ui.Scroll(c).MaxHeight(400).MinWidth(180).Children(func() {
 			filterItems(c, sel, value, options)
 		})

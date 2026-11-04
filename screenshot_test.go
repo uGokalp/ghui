@@ -33,6 +33,12 @@ func TestScreenshots(t *testing.T) {
 		tt := ui.NewTester(a.view, 1440, 860)
 		tt.Frame()
 		savePNG(t, tt, kind.key()+"_list.png")
+		a.listState().ScrollTo(4, ui.Start)
+		tt.Frame()
+		tt.Advance(1e9)
+		tt.Frame()
+		savePNG(t, tt, kind.key()+"_list_scrolled.png")
+		a.listState().ScrollTo(0, ui.Start)
 		a.density = 1
 		tt.Frame()
 		tt.Frame()
