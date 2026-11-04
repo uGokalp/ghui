@@ -384,3 +384,41 @@ func notice(c *ui.Context, message string) {
 func pill(c *ui.Context, text string, background, color ui.Color) ui.Element {
 	return ui.Text(c, text).FontSize(11).FontWeight(600).SingleLine().Padding(1, 8).Radius(10).Background(background).TextColor(color)
 }
+
+// searchField is a capsule as AppKit's search field: a faint fill the
+// backdrop shows through, a magnifier, and a clear button while it holds
+// text, as Escape clears it then; focused, it rings in the accent. It gives
+// the capsule, for layout and tooltips, the input, for Label and Bind, and
+// whether typing or clearing changed the query.
+func searchField(c *ui.Context, query *string, placeholder string) (field, input ui.Element, changed bool) {
+	pal := paletteFor(c)
+	accent := c.Theme().Accent
+	field = ui.Row(c).Height(28).Gap(6).Padding(0, 7, 0, 9).Radius(14).AlignItems(ui.Center).
+		Background(pal.searchBG).Cursor(ui.CursorText)
+	field.Children(func() {
+		ui.Icon(c, iconSearch).Size(13, 13).Shrink(0).TextColor(pal.textMuted)
+		input = ui.TextInputBase(c, query).Grow(1).Shrink(1).MinWidth(0).FontSize(13).TextColor(pal.text).
+			Placeholder(placeholder).FocusRing(false)
+		changed = input.Changed()
+		if *query == "" {
+			return
+		}
+		clear := ui.ButtonBase(c).Size(16, 16).Shrink(0).Radius(8).Center().Background(pal.textFaint).
+			TextColor(pal.card).Label("Clear").FocusRing(false)
+		clear.Children(func() { ui.Icon(c, iconX).Size(9, 9) })
+		if clear.Clicked() || input.Shortcut(0, ui.KeyEscape) {
+			*query = ""
+			changed = true
+			input.Focus()
+		}
+	})
+	focused := input.Focused()
+	field.Border(1, either(focused, accent, ui.Transparent))
+	if focused {
+		field.Shadow(0, 0, 0, 2, accent.Alpha(0.3))
+	}
+	if field.Clicked() {
+		input.Focus()
+	}
+	return field, input, changed
+}

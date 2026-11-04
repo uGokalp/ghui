@@ -197,7 +197,8 @@ func (a *App) shortcutSettings(c *ui.Context, pal *palette) {
 		reset.OnClick(w.resetKeys).Children(func() { ui.Text(c, "Reset all").FontSize(12.5).FontWeight(500) })
 	})
 	ui.Column(c).Padding(10, 24, 8, 24).Gap(8).Shrink(0).Children(func() {
-		ui.SearchField(c.Key("shortcut_search"), &s.query).Placeholder("Search commands or keys, as ⌘R").Label("Search shortcuts")
+		_, input, _ := searchField(c.Key("shortcut_search"), &s.query, "Search commands or keys, as ⌘R")
+		input.Label("Search shortcuts")
 		if s.notice != "" {
 			ui.Row(c).Padding(8, 12).Radius(8).Background(pal.attention.Alpha(0.12)).Children(func() {
 				ui.Text(c, s.notice).FontSize(12.5).TextColor(pal.text)

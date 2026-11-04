@@ -671,7 +671,8 @@ func (a *App) diffSidebar(c *ui.Context, pal *palette) {
 		return
 	}
 	ui.Column(c).Padding(0, 10, 6).Gap(8).Children(func() {
-		ui.SearchField(c.Key("diff_filter"), &a.diffFilter).Placeholder("Filter files").Label("Filter files").Bind(&a.diffFilterHandle)
+		_, input, _ := searchField(c.Key("diff_filter"), &a.diffFilter, "Filter files")
+		input.Label("Filter files").Bind(&a.diffFilterHandle)
 	})
 	nodes := a.diffTree()
 	current := -1

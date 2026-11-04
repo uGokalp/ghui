@@ -112,12 +112,11 @@ func (a *App) listHeader(c *ui.Context, pal *palette, visible []Issue) {
 		if ui.Checkbox(c, &all, "").Label("Select all").Tooltip("Select all shown").Changed() {
 			a.toggleAll()
 		}
-		search := ui.SearchField(c.Key("search"), &a.searchInput).
-			Placeholder("Filter by title, #number or author").
-			Label("Filter loaded " + items).
-			Tooltip("Filter loaded " + items + " locally. Load more to include older " + items + ". ⌘F").
-			Bind(&a.searchHandle).Grow(1).MinWidth(140).MaxWidth(420)
-		if search.Changed() {
+		field, input, changed := searchField(c.Key("search"), &a.searchInput, "Filter by title, #number or author")
+		input.Label("Filter loaded " + items).Bind(&a.searchHandle)
+		field.Tooltip("Filter loaded " + items + " locally. Load more to include older " + items + ". ⌘F").
+			Grow(1).MinWidth(140).MaxWidth(420)
+		if changed {
 			a.searchChanged()
 		}
 		clear := ui.ButtonBase(c).Height(26).Padding(0, 8).Radius(6).Label("Clear filters").TextColor(pal.textMuted)

@@ -36,6 +36,7 @@ type palette struct {
 	// the light.
 	segTrack ui.Color
 	segFace  ui.Color
+	searchBG ui.Color
 }
 
 var lightPalette = palette{
@@ -57,6 +58,7 @@ var lightPalette = palette{
 	attention:   ui.Hex("#c27b0f"),
 	segTrack:    ui.RGBA(0, 0, 0, 0.055),
 	segFace:     ui.Hex("#ffffff"),
+	searchBG:    ui.RGBA(0, 0, 0, 0.055),
 }
 
 var darkPalette = palette{
@@ -79,6 +81,7 @@ var darkPalette = palette{
 	attention:   ui.Hex("#f0a33a"),
 	segTrack:    ui.RGBA(0, 0, 0, 0.28),
 	segFace:     ui.Hex("#38383e"),
+	searchBG:    ui.RGBA(255, 255, 255, 0.08),
 }
 
 func paletteFor(c *ui.Context) *palette {

@@ -1107,3 +1107,61 @@ func TestGuideStoreRoundTrip(t *testing.T) {
 		t.Errorf("missing = %v, %v", missing, err)
 	}
 }
+
+func TestSearchFieldClearsWithEscapeAndButton(t *testing.T) {
+	a, _ := testApp(t, KindIssues)
+	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Bug"}, {Kind: KindIssues, Number: 6, State: "OPEN", Title: "Other"}}
+	a.openCount, a.loadedState = 2, "OPEN"
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	a.searchHandle.Focus()
+	tt.Frame()
+	tt.Type("bug")
+	tt.Frame()
+	if a.searchInput != "bug" || a.searchGen == 0 {
+		t.Fatalf("typed: input %q, generation %d", a.searchInput, a.searchGen)
+	}
+	if os.Getenv("SNAP") != "" {
+		savePNG(t, tt, "search_focused.png")
+		tt.SetDark(true)
+		tt.Frame()
+		savePNG(t, tt, "search_focused_dark.png")
+		tt.SetDark(false)
+		tt.Frame()
+	}
+	typed := a.searchGen
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.searchInput != "" || a.searchGen == typed {
+		t.Fatalf("Escape: input %q, generation %d", a.searchInput, a.searchGen)
+	}
+	tt.Type("x")
+	tt.Frame()
+	typed = a.searchGen
+	if err := tt.Click("Clear"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.searchInput != "" || a.searchGen == typed {
+		t.Fatalf("Clear: input %q, generation %d", a.searchInput, a.searchGen)
+	}
+}
+
+func TestSearchFieldFocusKeepsLayout(t *testing.T) {
+	a, _ := testApp(t, KindIssues)
+	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Other"}}
+	a.openCount, a.loadedState = 1, "OPEN"
+	a.searchInput = "query"
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	before, ok := tt.Find("Clear filters")
+	if !ok {
+		t.Fatal("no Clear filters button")
+	}
+	a.searchHandle.Focus()
+	tt.Frame()
+	after, _ := tt.Find("Clear filters")
+	if before != after {
+		t.Errorf("focusing moved Clear filters from %v to %v", before, after)
+	}
+}
