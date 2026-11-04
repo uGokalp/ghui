@@ -41,9 +41,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   recent repositories, ChatGPT reviews): one `loadWorkspaceState`, a store
   function per part, and the `Workspace`'s background saves, whose failures
   show as its storage error.
-- `links.go`: GitHub URL parsing and Markdown reference linking. Images that
-  are files in a repository load through `gh` (`loadImage`), so a private
-  repository's show.
+- `links.go`: GitHub URL parsing and Markdown reference linking. Uploaded
+  images (`user-attachments`) and files in a repository load through `gh`
+  (`loadImage`), so a private repository's show.
 - `chatgpt.go`: the ChatGPT review flow and Firefox history lookup.
 - `theme.go`: kero's look: the wash, the card, the palette (light and dark).
 - `chrome.go`: the window's shell, the card's toolbar, tabs, animations.

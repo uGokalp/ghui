@@ -19,10 +19,18 @@ var imageClient = &http.Client{Timeout: 20 * time.Second}
 const maxRefSegments = 4
 
 // loadImage fetches an image of a discussion, as GitHub's pages show them.
-// A file in a repository comes through gh, so that a private one shows.
+// Uploads and files in a repository come through gh, so that a private
+// repository's show.
 func loadImage(url string) (ui.ImageSource, error) {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return nil, fmt.Errorf("unsupported image address")
+	}
+	if isAttachment(url) {
+		out, err := runGHRaw(context.Background(), "api", url)
+		if err != nil {
+			return nil, err
+		}
+		return ui.DecodeImage([]byte(out))
 	}
 	if file, ok := parseRepositoryFile(url); ok {
 		var err error

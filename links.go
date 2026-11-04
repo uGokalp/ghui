@@ -225,6 +225,17 @@ func linkReferences(line string, repo Repository) string {
 	return b.String()
 }
 
+// isAttachment tells whether address is a file uploaded to a discussion,
+// which GitHub serves to its signed-in readers: gh api fetches it as is.
+func isAttachment(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.User != nil || strings.ToLower(u.Host) != "github.com" {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+	return len(parts) == 3 && parts[0] == "user-attachments" && parts[1] == "assets" && parts[2] != "" && u.RawQuery == "" && u.Fragment == ""
+}
+
 // repositoryFile is a file a GitHub address points to in a repository, as
 // an image in a discussion often does: ref and path are joined, as a
 // branch's name may itself have slashes.
