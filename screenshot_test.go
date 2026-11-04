@@ -1,0 +1,83 @@
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+func savePNG(t *testing.T, tt *ui.Tester, name string) {
+	f, _ := os.Create(filepath.Join(os.Getenv("SNAP"), name))
+	defer f.Close()
+	png.Encode(f, tt.Image())
+}
+
+// TestScreenshots renders the list, detail and diff views of vlang/v with live
+// data into the directory SNAP names: SNAP=/tmp/shots go test -run Screenshots
+func TestScreenshots(t *testing.T) {
+	if os.Getenv("SNAP") == "" {
+		t.Skip()
+	}
+	for _, kind := range []ItemKind{KindIssues, KindPRs} {
+		a, q := testApp(t, kind)
+		page, err := fetchIssues(FetchRequest{Kind: kind, Repo: a.repo, State: "OPEN", Limit: 30})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.issues, a.openCount, a.closedCount, a.loadedState, a.hasNext = page.Issues, page.OpenCount, page.ClosedCount, "OPEN", true
+		a.ciCountsKnown = true
+		tt := ui.NewTester(a.view, 1440, 860)
+		tt.Frame()
+		savePNG(t, tt, kind.key()+"_list.png")
+		a.density = 1
+		tt.Frame()
+		tt.Frame()
+		savePNG(t, tt, kind.key()+"_list_compact.png")
+		a.density = 0
+		if err := tt.Click("Author"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		savePNG(t, tt, kind.key()+"_list_filter.png")
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		n := page.Issues[0].Number
+		a.activeIssue = n
+		a.detail = IssueDetail{Issue: page.Issues[0]}
+		r := a.beginDetailFetch(false)
+		body, err := fetchDetailPart(r, PartBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		comments, err := fetchDetailPart(r, PartComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.applyDetailResult(DetailResult{Request: r, Part: PartBody, Detail: body, Done: true})
+		a.applyDetailResult(DetailResult{Request: r, Part: PartComments, Detail: comments, Done: true})
+		_ = q
+		tt.Frame()
+		tt.Advance(2e9)
+		tt.Frame()
+		savePNG(t, tt, kind.key()+"_detail.png")
+		if kind == KindPRs {
+			text, err := fetchPullRequestDiff(nil, a.repo, n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.diffVisible, a.diffLoaded, a.diffFor = true, true, a.activeIssue
+			files, _ := parsePatchForTest(text)
+			a.setDiffFiles(files)
+			tt.Frame()
+			tt.Advance(1e9)
+			tt.Frame()
+			savePNG(t, tt, "prs_diff.png")
+		}
+	}
+}
+
+func parsePatchForTest(text string) ([]editor.FilePatch, error) { return editor.ParsePatch(text) }

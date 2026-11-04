@@ -1,0 +1,707 @@
+package main
+
+import (
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+// A pull request's diff is one list of the files' cards, as GitHub's Files
+// changed: each file is a header, which the list pins at its top while its
+// diff scrolls under it, and its diff while unfolded.
+
+const (
+	diffHeaderHeight = 36
+	// Files with more changed lines than this start folded, as generated
+	// files and binaries do, so a large pull request opens at once.
+	foldedLines = 600
+	codeFont    = "SF Mono, Menlo, Consolas, monospace"
+)
+
+type diffFile struct {
+	name   string
+	key    string // in diffViewed and diffCollapsed: repository, pull request and path
+	status string
+	patch  editor.FilePatch
+	state  *editor.DiffState
+	added  int
+	gone   int
+	// startsFolded: binary, generated or very large.
+	startsFolded bool
+	generated    bool
+}
+
+// diffLayout is what the diff's views derive from its files, kept until a
+// file folds, is viewed, or the filter or a directory changes.
+type diffLayout struct {
+	version     int
+	rows        []diffRow
+	heads       []int
+	viewed      int
+	tree        []treeNode
+	treeVersion int
+	treeFilter  string
+}
+
+type diffRow struct {
+	file int // -1 for the pull request's summary
+	diff bool
+}
+
+func newDiffFile(p editor.FilePatch) *diffFile {
+	f := &diffFile{name: p.NewName, patch: p, status: "modified"}
+	switch {
+	case p.OldName == "":
+		f.status = "added"
+	case p.NewName == "":
+		f.name, f.status = p.OldName, "deleted"
+	case p.OldName != p.NewName:
+		f.status = "renamed"
+	}
+	for _, h := range p.Hunks {
+		for _, line := range h.Lines {
+			switch {
+			case strings.HasPrefix(line, "+"):
+				f.added++
+			case strings.HasPrefix(line, "-"):
+				f.gone++
+			}
+		}
+	}
+	f.generated = generated(f.name)
+	f.startsFolded = f.binary() || f.generated || f.added+f.gone > foldedLines
+	return f
+}
+
+var generatedNames = map[string]bool{
+	"go.sum": true, "package-lock.json": true, "yarn.lock": true, "pnpm-lock.yaml": true, "bun.lock": true,
+	"bun.lockb": true, "Cargo.lock": true, "Gemfile.lock": true, "poetry.lock": true, "composer.lock": true, "uv.lock": true,
+}
+
+// generated tells files a review skips: lockfiles, minified bundles and
+// vendored dependencies.
+func generated(name string) bool {
+	base := path.Base(name)
+	if generatedNames[base] || strings.HasSuffix(base, ".min.js") || strings.HasSuffix(base, ".min.css") || strings.HasSuffix(base, ".map") {
+		return true
+	}
+	for _, dir := range []string{"vendor/", "node_modules/", "dist/"} {
+		if strings.HasPrefix(name, dir) || strings.Contains(name, "/"+dir) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *diffFile) binary() bool { return f.patch.Binary || len(f.patch.Hunks) == 0 }
+
+func (a *App) diffKey(name string) string {
+	return a.repo.lower() + "#" + strconv.Itoa(a.activeIssue) + "|" + name
+}
+
+func (a *App) viewed(f *diffFile) bool { return a.diffViewed[f.key] }
+
+// folded tells whether a file shows its header alone: as the user left it,
+// else when viewed, generated, binary or very large.
+func (a *App) folded(f *diffFile) bool {
+	if v, ok := a.diffCollapsed[f.key]; ok {
+		return v
+	}
+	return a.viewed(f) || f.startsFolded
+}
+
+func (a *App) setViewed(f *diffFile, viewed bool) {
+	a.diffViewed[f.key] = viewed
+	delete(a.diffCollapsed, f.key)
+	a.diffChanged()
+}
+
+func (a *App) setFolded(f *diffFile, fold bool) {
+	a.diffCollapsed[f.key] = fold
+	a.diffChanged()
+}
+
+// diffChanged drops the layout derived from the files' folds and views.
+func (a *App) diffChanged() { a.diffVersion++ }
+
+func (a *App) layoutDiff() *diffLayout {
+	l := &a.diffCache
+	if l.version == a.diffVersion && l.rows != nil {
+		return l
+	}
+	l.version, l.viewed = a.diffVersion, 0
+	// Fresh slices: the lists' Key and Header closures keep the previous ones.
+	l.heads = make([]int, len(a.diffFiles))
+	l.rows = make([]diffRow, 1, 1+2*len(a.diffFiles))
+	l.rows[0] = diffRow{file: -1}
+	for i, f := range a.diffFiles {
+		l.heads[i] = len(l.rows)
+		l.rows = append(l.rows, diffRow{file: i})
+		if !a.folded(f) {
+			l.rows = append(l.rows, diffRow{file: i, diff: true})
+		}
+		if a.viewed(f) {
+			l.viewed++
+		}
+	}
+	return l
+}
+
+func (a *App) viewedCount() int { return a.layoutDiff().viewed }
+
+func (a *App) diffRows() (rows []diffRow, heads []int) {
+	l := a.layoutDiff()
+	return l.rows, l.heads
+}
+
+// currentFile is the file whose card is at the top of the list.
+func (a *App) currentFile() int {
+	rows, _ := a.diffRows()
+	first, _ := a.diffList.Visible()
+	if first < 0 || first >= len(rows) {
+		return 0
+	}
+	return max(rows[first].file, 0)
+}
+
+func (a *App) revealFile(i int) {
+	if i < 0 || i >= len(a.diffFiles) {
+		return
+	}
+	_, heads := a.diffRows()
+	a.diffFocus = a.diffFiles[i].name
+	a.diffList.ScrollTo(heads[i], ui.Start)
+}
+
+func (a *App) setAllFolded(fold bool) {
+	top := a.currentFile()
+	for _, f := range a.diffFiles {
+		a.diffCollapsed[f.key] = fold
+	}
+	a.diffChanged()
+	a.revealFile(top)
+}
+
+// showDiff shows the files of the pull request open, fetched once.
+func (a *App) showDiff() {
+	if a.diffFor == a.activeIssue && (a.diffLoaded || a.diffLoading) {
+		a.diffVisible = true
+		return
+	}
+	a.startDiffFetch()
+}
+
+func (a *App) startDiffFetch() {
+	if a.kind != KindPRs || a.activeIssue <= 0 || a.diffLoading {
+		return
+	}
+	if a.diffFor != a.activeIssue {
+		a.diffFiles, a.diffLoaded, a.diffFocus, a.diffFilter = nil, false, "", ""
+		a.diffList, a.diffFileList = ui.ListState{}, ui.ListState{}
+		clear(a.diffClosedDirs)
+		a.diffChanged()
+	}
+	a.diffFor = a.activeIssue
+	stop(a.diffCancel)
+	ctx, cancel := newCancel()
+	a.diffCancel = cancel
+	a.diffGeneration++
+	a.diffVisible, a.diffLoading, a.diffError = true, true, ""
+	generation, repo, number := a.diffGeneration, a.repo, a.activeIssue
+	a.spawn(func() {
+		text, err := fetchPullRequestDiff(ctx, repo, number)
+		var files []editor.FilePatch
+		if err == nil {
+			files, err = editor.ParsePatch(text)
+		}
+		if cancelled(ctx) {
+			return
+		}
+		a.post(func() {
+			if !a.diffLoading || generation != a.diffGeneration || number != a.activeIssue || repo != a.repo {
+				return
+			}
+			a.diffLoading = false
+			if err != nil {
+				a.diffError = err.Error()
+				return
+			}
+			a.setDiffFiles(files)
+			a.diffLoaded = true
+		})
+	})
+}
+
+func (a *App) setDiffFiles(patches []editor.FilePatch) {
+	previous := map[string]*diffFile{}
+	for _, f := range a.diffFiles {
+		previous[f.name] = f
+	}
+	a.diffFiles = make([]*diffFile, 0, len(patches))
+	defer a.diffChanged()
+	for _, p := range patches {
+		f := newDiffFile(p)
+		f.key = a.diffKey(f.name)
+		// A file whose change is the same keeps its viewer, and where it was.
+		if old := previous[f.name]; old != nil && old.added == f.added && old.gone == f.gone && old.state != nil {
+			f.state = old.state
+		} else if old != nil && a.viewed(f) {
+			// It changed since it was viewed: it opens again.
+			a.setViewed(f, false)
+		}
+		a.diffFiles = append(a.diffFiles, f)
+	}
+}
+
+func (a *App) diffStats() (files, added, deleted int) {
+	for _, f := range a.diffFiles {
+		added += f.added
+		deleted += f.gone
+	}
+	return len(a.diffFiles), added, deleted
+}
+
+// closeDiff goes back to the discussion; a diff still loading goes on, to
+// show when its tab is chosen again.
+func (a *App) closeDiff() {
+	a.diffVisible = false
+}
+
+// dropDiff forgets the diff, as another pull request opens.
+func (a *App) dropDiff() {
+	stop(a.diffCancel)
+	a.diffGeneration++
+	a.diffVisible, a.diffLoading, a.diffFor = false, false, 0
+}
+
+func statusLetter(status string) (string, ui.Color) {
+	switch status {
+	case "added":
+		return "A", ui.Hex("#0dbe4e")
+	case "deleted":
+		return "D", ui.Hex("#ff2e3f")
+	case "renamed":
+		return "R", blue
+	}
+	return "M", ui.Hex("#d4a72c")
+}
+
+func lineCounts(c *ui.Context, added, gone int, size float32) {
+	pal := paletteFor(c)
+	ui.Row(c).Gap(6).Shrink(0).Children(func() {
+		ui.Text(c, "+"+formatCount(added)).Font(codeFont).FontSize(size).FontWeight(600).TextColor(pal.addText)
+		ui.Text(c, "−"+formatCount(gone)).Font(codeFont).FontSize(size).FontWeight(600).TextColor(pal.delText)
+	})
+}
+
+// ---- The diff's main area ----
+
+func (a *App) diffView(c *ui.Context, pal *palette) {
+	ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(pal.diffBg).Children(func() {
+		if a.diffError != "" {
+			ui.Column(c).Padding(12, 14, 0).Children(func() { notice(c, "Diff could not be loaded: "+a.diffError) })
+		}
+		switch {
+		case a.diffLoaded && len(a.diffFiles) == 0:
+			ui.Column(c).Grow(1).Center().Children(func() {
+				ui.Text(c, "No changes in this pull request.").FontSize(14).TextColor(pal.textMuted)
+			})
+		case a.diffLoaded:
+			a.diffShortcuts(c)
+			a.diffCards(c, pal)
+		case a.diffLoading:
+			ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Label("Loading changes") })
+		}
+	})
+}
+
+func (a *App) diffShortcuts(c *ui.Context) {
+	if a.typing(c) {
+		return
+	}
+	if c.Shortcut(0, ui.KeyJ) {
+		a.revealFile(min(a.currentFile()+1, len(a.diffFiles)-1))
+	}
+	if c.Shortcut(0, ui.KeyK) {
+		a.revealFile(max(a.currentFile()-1, 0))
+	}
+	if c.Shortcut(0, ui.KeyV) {
+		// Folding changes the rows, so the file is read before it.
+		i := a.currentFile()
+		f := a.diffFiles[i]
+		a.setViewed(f, !a.viewed(f))
+		a.revealFile(i)
+	}
+}
+
+func (a *App) diffCards(c *ui.Context, pal *palette) {
+	rows, _ := a.diffRows()
+	ls := &a.diffList
+	ls.Header = func(i int) bool { return rows[i].file >= 0 && !rows[i].diff }
+	ls.Key = func(i int) any { return rows[i].file*2 + b2i(rows[i].diff) }
+	ui.List(c.Key("diff_"+strconv.Itoa(a.activeIssue)), ls, len(rows), func(i int) {
+		r := rows[i]
+		if r.file < 0 {
+			a.pullSummary(c, pal)
+			return
+		}
+		f := a.diffFiles[r.file]
+		if r.diff {
+			a.fileDiff(c, pal, f)
+			return
+		}
+		// The band above the header spaces the cards, and hides the lines
+		// scrolling under it while it is pinned.
+		ui.Column(c).FillWidth().AlignItems(ui.Stretch).Padding(12, 0, 0, 0).Background(pal.diffBg).Children(func() {
+			a.fileHeader(c, pal, f, func() { ls.ScrollIntoView(i) })
+		})
+	}).Grow(1).MinHeight(0).Padding(0, 14, 24).ScrollbarInsets(diffHeaderHeight+12, 0, 0, 0)
+}
+
+// pullSummary is the card above the files: who wants to merge what.
+func (a *App) pullSummary(c *ui.Context, pal *palette) {
+	issue := a.detail.Issue
+	author := authorName(issue.Author)
+	ui.Row(c).Margin(12, 0, 0, 0).Padding(12, 16).Gap(12).AlignItems(ui.Center).Radius(cardRadius).
+		Background(pal.fileHeader).Border(1, pal.divider).Children(func() {
+		initial := "?"
+		if author != "" {
+			initial = strings.ToUpper(author[:1])
+		}
+		ui.Box(c).Size(34, 34).Radius(17).Center().Shrink(0).Background(avatarColor(author)).Children(func() {
+			ui.Text(c, initial).FontSize(14).FontWeight(650).TextColor(ui.Hex("#ffffff"))
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Text(c, issue.Title).FontSize(14).FontWeight(650).SingleLine().Ellipsis("…").Tooltip(issue.Title)
+			meta := author + " wants to merge"
+			if issue.HeadRef != "" && issue.BaseRef != "" {
+				meta += " " + issue.HeadRef + " into " + issue.BaseRef
+			}
+			ui.Text(c, meta).FontSize(12).TextColor(pal.textMuted).SingleLine().Ellipsis("…")
+		})
+		files, added, gone := a.diffStats()
+		ui.Text(c, plural(files, "file")).FontSize(12).TextColor(pal.textMuted).Shrink(0)
+		ui.Row(c).Padding(4, 9).Radius(14).Background(pal.chip).Shrink(0).Children(func() { lineCounts(c, added, gone, 12) })
+	})
+}
+
+var avatarColors = []ui.Color{ui.Hex("#b45f8f"), ui.Hex("#6d5fb4"), ui.Hex("#3f7fb8"), ui.Hex("#2f9a7a"), ui.Hex("#b8863f"), ui.Hex("#b8553f")}
+
+func avatarColor(name string) ui.Color {
+	h := 0
+	for _, r := range name {
+		h = h*31 + int(r)
+	}
+	if h < 0 {
+		h = -h
+	}
+	return avatarColors[h%len(avatarColors)]
+}
+
+func (a *App) fileHeader(c *ui.Context, pal *palette, f *diffFile, folding func()) {
+	t := c.Theme()
+	folded := a.folded(f)
+	viewed := a.viewed(f)
+	hdr := ui.Row(c.Key("hdr")).Height(diffHeaderHeight).Padding(0, 8, 0, 8).Gap(8).AlignItems(ui.Center).
+		Background(pal.fileHeader).Border(1, pal.divider)
+	if folded {
+		hdr.Radius(cardRadius)
+	} else {
+		hdr.Radius(cardRadius, cardRadius, 0, 0)
+	}
+	if a.diffFocus == f.name {
+		hdr.BorderColor(t.Accent.Alpha(0.5))
+	}
+	tip := f.name
+	if f.status == "renamed" {
+		tip = f.patch.OldName + " → " + f.patch.NewName
+	}
+	hdr.ContextMenu(func(m *ui.Menu) {
+		if m.Item("Copy Path").Chosen() {
+			a.copyText(f.name)
+		}
+		if m.Item("Viewed").Checked(viewed).Chosen() {
+			a.setViewed(f, !viewed)
+			folding()
+		}
+		m.Separator()
+		if m.Item("Collapse All").Chosen() {
+			a.setAllFolded(true)
+		}
+		if m.Item("Expand All").Chosen() {
+			a.setAllFolded(false)
+		}
+	})
+	hdr.Children(func() {
+		toggle := ui.ButtonBase(c.Key("toggle")).Height(diffHeaderHeight).Gap(8).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Start).
+			Label(f.name).Tooltip(tip).FocusRing(false)
+		toggle.OnClick(func() {
+			folding()
+			a.setFolded(f, !folded)
+		})
+		toggle.Children(func() {
+			chevron := ui.Box(c).Size(26, 26).Radius(13).Center().Shrink(0)
+			chevron.Background(chevron.AnimateColor("bg", either(toggle.Hovered(), pal.rowHover, ui.Transparent), quick))
+			chevron.Children(func() {
+				ic := ui.Icon(c, iconChevron).Size(13, 13).TextColor(pal.textMuted)
+				var turned float32 = 90
+				if folded {
+					turned = 0
+				}
+				ic.Rotate(ic.AnimateTo("turn", turned, snap))
+			})
+			dir, name := path.Split(f.name)
+			color := pal.text
+			if folded || viewed || f.status == "deleted" {
+				color = pal.textMuted
+			}
+			ui.RichText(c,
+				ui.Span{Text: dir, Color: pal.textMuted},
+				ui.Span{Text: name, Color: color, Weight: 650},
+			).Font(codeFont).FontSize(12.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		})
+		letter, color := statusLetter(f.status)
+		ui.Text(c, letter).Font(codeFont).FontSize(11).FontWeight(700).TextColor(color).Shrink(0).Tooltip(f.status)
+		switch {
+		case f.binary():
+			pill(c, "Binary", pal.chip, pal.textMuted)
+		case f.generated:
+			pill(c, "Generated", ui.Hex("#c56e0e").Alpha(0.14), ui.Hex("#c56e0e"))
+		}
+		if f.added+f.gone > 0 {
+			ui.Row(c).Padding(4, 9).Radius(14).Background(pal.chip).Shrink(0).
+				Tooltip(fmt.Sprintf("%d lines added, %d removed", f.added, f.gone)).Children(func() { lineCounts(c, f.added, f.gone, 12) })
+		}
+		a.viewedButton(c, pal, f, viewed, folding)
+	})
+}
+
+// viewedButton marks a file viewed, which folds it.
+func (a *App) viewedButton(c *ui.Context, pal *palette, f *diffFile, viewed bool, folding func()) {
+	on := viewed
+	b := ui.CheckboxBase(c.Key("viewed"), &on).Gap(7).Height(28).Padding(0, 11).Radius(14).Shrink(0).AlignItems(ui.Center).
+		Label("Viewed").Tooltip("Mark viewed and fold (V)")
+	b.OnClick(func() {
+		a.setViewed(f, on)
+		folding()
+	})
+	border, bg := ui.RGBA(127, 127, 127, 0.25), ui.Transparent
+	if viewed {
+		border = pal.viewed.Alpha(0.44)
+	}
+	if b.Hovered() {
+		bg = pal.rowHover
+	}
+	b.Border(1, b.AnimateColor("border", border, quick)).Background(b.AnimateColor("bg", bg, quick))
+	b.Children(func() {
+		box := ui.Box(c).Size(15, 15).Radius(4).Center()
+		box.Background(box.AnimateColor("fill", either(viewed, pal.viewed, ui.Transparent), quick))
+		if viewed {
+			box.Children(func() { ui.Icon(c, iconCheck).Size(11, 11).TextColor(pal.card) })
+		} else {
+			box.Border(1.5, ui.RGBA(127, 127, 127, 0.45))
+		}
+		ui.Text(c, "Viewed").FontSize(12).FontWeight(600).TextColor(either(viewed, pal.viewed, pal.text))
+	})
+}
+
+func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
+	ui.Column(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).BorderWidth(0, 1, 1, 1).BorderColor(pal.divider).Radius(0, 0, cardRadius, cardRadius).Background(pal.card).Clip().Children(func() {
+			if f.binary() {
+				ui.Text(c, "No text changes to show for this file.").FontSize(13).TextColor(pal.textMuted).Padding(14)
+				return
+			}
+			if f.state == nil {
+				f.state = &editor.DiffState{}
+				f.state.SetPatch(f.patch)
+			}
+			d := f.state
+			d.FitContent = true
+			d.Font = ui.Font{Family: codeFont, Size: 12}
+			d.Layout = editor.DiffUnified
+			if a.diffLayout == 1 {
+				d.Layout = editor.DiffSplit
+			}
+			editor.DiffView(c.Key("diff"), d).FillWidth()
+		})
+	})
+}
+
+// ---- The diff's sidebar: the files as a tree ----
+
+type treeNode struct {
+	key, name string
+	depth     int
+	file      int // -1 for a directory
+}
+
+// diffTree lists the files matching the filter under their directories,
+// a directory holding one directory alone joined to it, as godiff does.
+func (a *App) diffTree() []treeNode {
+	l := a.layoutDiff()
+	if l.tree != nil && l.treeVersion == a.diffVersion && l.treeFilter == a.diffFilter {
+		return l.tree
+	}
+	l.tree, l.treeVersion, l.treeFilter = a.buildDiffTree(), a.diffVersion, a.diffFilter
+	return l.tree
+}
+
+func (a *App) buildDiffTree() []treeNode {
+	type dir struct {
+		dirs  map[string]*dir
+		order []string
+		files map[string]int
+	}
+	newDir := func() *dir { return &dir{dirs: map[string]*dir{}, files: map[string]int{}} }
+	root := newDir()
+	query := strings.ToLower(strings.TrimSpace(a.diffFilter))
+	for i, f := range a.diffFiles {
+		if query != "" && !strings.Contains(strings.ToLower(f.name), query) {
+			continue
+		}
+		parts := strings.Split(f.name, "/")
+		d := root
+		for _, p := range parts[:len(parts)-1] {
+			next := d.dirs[p]
+			if next == nil {
+				next = newDir()
+				d.dirs[p] = next
+				d.order = append(d.order, "d"+p)
+			}
+			d = next
+		}
+		d.files[parts[len(parts)-1]] = i
+		d.order = append(d.order, "f"+parts[len(parts)-1])
+	}
+	var nodes []treeNode
+	var walk func(d *dir, prefix string, depth int)
+	walk = func(d *dir, prefix string, depth int) {
+		for _, o := range d.order {
+			name := o[1:]
+			if o[0] == 'f' {
+				i := d.files[name]
+				nodes = append(nodes, treeNode{key: "f:" + a.diffFiles[i].name, name: name, depth: depth, file: i})
+				continue
+			}
+			sub, label := d.dirs[name], name
+			for len(sub.order) == 1 && sub.order[0][0] == 'd' {
+				child := sub.order[0][1:]
+				label += "/" + child
+				sub = sub.dirs[child]
+			}
+			key := "d:" + prefix + label
+			nodes = append(nodes, treeNode{key: key, name: label, depth: depth, file: -1})
+			if !a.diffClosedDirs[key] {
+				walk(sub, prefix+label+"/", depth+1)
+			}
+		}
+	}
+	walk(root, "", 0)
+	if nodes == nil {
+		nodes = []treeNode{}
+	}
+	return nodes
+}
+
+func (a *App) diffSidebar(c *ui.Context, pal *palette) {
+	ui.Column(c).Padding(0, 10, 6).Gap(8).Children(func() {
+		ui.SearchField(c.Key("diff_filter"), &a.diffFilter).Placeholder("Filter files").Label("Filter files").Bind(&a.diffFilterHandle)
+	})
+	nodes := a.diffTree()
+	current := -1
+	if len(a.diffFiles) > 0 {
+		current = a.currentFile()
+	}
+	// The tree keeps the file at the top of the diff in view as it scrolls.
+	if current != a.diffTreeFollows {
+		a.diffTreeFollows = current
+		for row, n := range nodes {
+			if n.file == current {
+				a.diffFileList.ScrollIntoView(row)
+				break
+			}
+		}
+	}
+	a.diffFileList.Key = func(i int) any { return nodes[i].key }
+	a.diffFileList.Label = func(i int) string { return nodes[i].name }
+	ui.List(c.Key("diff_files"), &a.diffFileList, len(nodes), func(row int) {
+		n := nodes[row]
+		item := ui.ButtonBase(c.Key(n.key)).Height(28).Padding(0, 8, 0, 6+float32(n.depth)*14).Gap(6).Radius(6).
+			AlignItems(ui.Center).Justify(ui.Start).Label(n.name).Tooltip(strings.TrimPrefix(strings.TrimPrefix(n.key, "f:"), "d:"))
+		item.Border(1, ui.Transparent)
+		bg := ui.Transparent
+		switch {
+		case n.file >= 0 && n.file == current:
+			bg = pal.rowSelected
+			chosen(item, pal)
+		case item.Hovered():
+			bg = pal.rowHover
+		}
+		item.Background(item.AnimateColor("bg", bg, quick))
+		if n.file < 0 {
+			key := n.key
+			item.OnClick(func() {
+				a.diffClosedDirs[key] = !a.diffClosedDirs[key]
+				a.diffChanged()
+			})
+			item.Children(func() {
+				ic := ui.Icon(c, iconChevron).Size(11, 11).TextColor(pal.textMuted).Shrink(0)
+				var turned float32 = 90
+				if a.diffClosedDirs[key] {
+					turned = 0
+				}
+				ic.Rotate(ic.AnimateTo("turn", turned, snap))
+				ui.Icon(c, iconFolder).Size(14, 14).TextColor(pal.textMuted).Shrink(0)
+				ui.Text(c, n.name).FontSize(13).TextColor(pal.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			})
+			return
+		}
+		i := n.file
+		f := a.diffFiles[i]
+		item.OnClick(func() { a.revealFile(i) })
+		item.Children(func() {
+			ui.Box(c).Size(11, 11).Shrink(0)
+			viewed := a.viewed(f)
+			muted := pal.textMuted
+			ui.Icon(c, iconFile).Size(14, 14).TextColor(muted).Shrink(0)
+			color := pal.text
+			if viewed {
+				color = pal.textMuted
+			}
+			ui.Text(c, n.name).FontSize(13).TextColor(color).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if f.added+f.gone > 0 {
+				ui.Text(c, fmt.Sprintf("+%s -%s", compactCount(f.added), compactCount(f.gone))).Font(codeFont).FontSize(10).
+					FontWeight(600).TextColor(pal.textFaint).Shrink(0)
+			}
+			letter, lc := statusLetter(f.status)
+			if viewed {
+				ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.viewed).Shrink(0).Tooltip("Viewed")
+				return
+			}
+			ui.Text(c, letter).Font(codeFont).FontSize(11).FontWeight(700).TextColor(lc).Width(12).TextAlign(ui.Center).Shrink(0).Tooltip(f.status)
+		})
+	}).Grow(1).MinHeight(0).Padding(0, 8).Gap(2)
+	ui.Row(c).Height(40).Shrink(0).Padding(0, 16, 4, 16).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.divider).Children(func() {
+		if !a.diffLoaded || len(a.diffFiles) == 0 {
+			return
+		}
+		ui.Text(c, fmt.Sprintf("%d of %d viewed", a.viewedCount(), len(a.diffFiles))).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
+		_, added, gone := a.diffStats()
+		lineCounts(c, added, gone, 11.5)
+	})
+}
+
+func compactCount(n int) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprint(n)
+	case n < 10000:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1000), ".0") + "k"
+	}
+	return fmt.Sprintf("%dk", (n+500)/1000)
+}

@@ -1,0 +1,168 @@
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// titleBarHeight is the height of the bars along the top, which centers
+// their controls on the traffic lights of a window with an inset title bar.
+const (
+	titleBarHeight = 60
+	sidebarWidth   = 240
+)
+
+const openCountsQuery = `query OpenCounts($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    issues(states: OPEN) { totalCount }
+    pullRequests(states: OPEN) { totalCount }
+  }
+}`
+
+func fetchOpenCounts(repo Repository) (issues, prs int, err error) {
+	out, err := runGH(context.Background(), graphqlArgs(openCountsQuery, "-f", "owner="+repo.Owner, "-f", "name="+repo.Name)...)
+	if err != nil {
+		return 0, 0, err
+	}
+	data, err := decodeGraphQL[struct {
+		Repository *struct {
+			Issues       gqlCount `json:"issues"`
+			PullRequests gqlCount `json:"pullRequests"`
+		} `json:"repository"`
+	}](out)
+	if err != nil {
+		return 0, 0, err
+	}
+	if data.Repository == nil {
+		return 0, 0, fmt.Errorf("Repository was not found, or your gh account does not have access.")
+	}
+	return data.Repository.Issues.TotalCount, data.Repository.PullRequests.TotalCount, nil
+}
+
+func (a *App) loadOpenCounts(repo Repository) {
+	issues, prs, err := fetchOpenCounts(repo)
+	if err != nil {
+		return
+	}
+	a.post(func() {
+		if repo == a.repo {
+			a.openCounts[KindIssues], a.openCounts[KindPRs] = issues, prs
+		}
+	})
+}
+
+func (a *App) sidebar(c *ui.Context, pal *palette) {
+	ui.Column(c).Width(sidebarWidth).Shrink(0).Children(func() {
+		ui.Row(c).Height(titleBarHeight).Shrink(0).Padding(0, 10).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
+			ui.Spacer(c)
+			iconButton(c, iconHash, "Open pull request… (⌘G)").OnClick(a.showOpenPR)
+		})
+		if a.activeIssue > 0 && a.diffVisible {
+			a.diffSidebar(c, pal)
+			return
+		}
+		ui.Column(c).Grow(1).Padding(0, 10).Gap(3).DragWindow().Children(func() {
+			a.repositoryHeader(c, pal)
+			a.navigation(c, pal)
+		})
+		a.sidebarFooter(c, pal)
+	})
+}
+
+// repositoryHeader names the repository; a click switches to another.
+func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
+	url := "https://github.com/" + a.repo.String()
+	h := ui.ButtonBase(c.Key("repo")).Height(30).Padding(0, 8, 0, rowInset).Gap(4).Radius(8).AlignItems(ui.Center).
+		Justify(ui.Start).Label("Switch repository").Tooltip(a.repo.String() + " · Switch repository (⌘O)")
+	h.Background(h.AnimateColor("bg", either(h.Hovered(), pal.rowHover, ui.Transparent), quick))
+	h.ContextMenu(func(m *ui.Menu) {
+		if m.Item("Switch Repository…").Chosen() {
+			a.openRepositoryPicker()
+		}
+		m.Separator()
+		if m.Item("Copy GitHub URL").Chosen() {
+			a.copyText(url)
+		}
+		if m.Item("Open on GitHub").Chosen() {
+			openBrowser(url)
+		}
+	})
+	h.OnClick(a.openRepositoryPicker).Children(func() {
+		ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Shrink(0)
+		ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
+		ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
+	})
+}
+
+func (a *App) navigation(c *ui.Context, pal *palette) {
+	for _, item := range []struct {
+		kind  ItemKind
+		icon  *ui.SVG
+		label string
+		key   string
+	}{{KindPRs, iconPROpen, "Pull requests", "⌘1"}, {KindIssues, iconIssueOpen, "Issues", "⌘2"}} {
+		kind := item.kind
+		selected := a.kind == kind
+		row := ui.ButtonBase(c.Key(kind.key())).Justify(ui.Start).Height(34).Padding(0, 10, 0, rowInset).Gap(10).Radius(8).AlignItems(ui.Center).
+			Label(item.label).Tooltip(item.label + " (" + item.key + ")")
+		// Every row has room for the chosen row's edge, so choosing one
+		// moves nothing.
+		row.Border(1, ui.Transparent)
+		bg := ui.Transparent
+		switch {
+		case selected:
+			bg = pal.rowSelected
+			chosen(row, pal)
+		case row.Hovered():
+			bg = pal.rowHover
+		}
+		row.Background(row.AnimateColor("bg", bg, quick))
+		// Choosing the kind already shown goes back to its list.
+		row.OnClick(func() { a.selectKind(kind) })
+		row.Children(func() {
+			color := pal.textMuted
+			if selected {
+				color = pal.text
+			}
+			ui.Icon(c, item.icon).Size(15, 15).TextColor(color).Shrink(0)
+			name := ui.Text(c, item.label).FontSize(13.5).TextColor(pal.text).SingleLine().Grow(1).MinWidth(0)
+			if selected {
+				name.FontWeight(600)
+			}
+			if n, ok := a.openCounts[kind]; ok {
+				ui.Text(c, formatCount(n)).FontSize(12.5).TextColor(pal.textFaint).FontFeatures("tnum").Tooltip(formatCount(n) + " open")
+			}
+		})
+	}
+}
+
+// sidebarFooter shows the repository's GitHub Actions runs, and stops them.
+func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
+	ui.Row(c).Height(40).Shrink(0).Padding(0, 12, 4, 12).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
+		iconButton(c, iconExternal, "Open "+a.repo.String()+" on GitHub").OnClick(func() { openBrowser("https://github.com/" + a.repo.String()) })
+		iconButton(c, iconSearch, "Search commands, "+a.kind.Plural()+" and files (⌘K)").OnClick(a.togglePalette)
+		ui.Spacer(c)
+		actions := "https://github.com/" + a.repo.String() + "/actions"
+		ci := ui.ButtonBase(c).Height(26).Padding(0, 2).Radius(6).AlignItems(ui.Center).Label("GitHub Actions").
+			Tooltip("GitHub Actions: " + a.ciCountsLabel() + "\nOpen the runs on GitHub")
+		ci.Background(ci.AnimateColor("bg", either(ci.Hovered(), pal.rowHover, ui.Transparent), quick))
+		ci.OnClick(func() { openBrowser(actions) }).Children(func() {
+			if !a.ciCountsKnown {
+				ui.Text(c, "Counting runs…").FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
+				return
+			}
+			ciChip(c, pal, pal.attention, a.ciInProgress, "running")
+			ciChip(c, pal, pal.textFaint, a.ciQueued, "queued")
+		})
+	})
+}
+
+func ciChip(c *ui.Context, pal *palette, dot ui.Color, n int, what string) {
+	ui.Row(c).Height(24).Padding(0, 7).Gap(5).AlignItems(ui.Center).Label(formatCount(n) + " " + what).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(dot)
+		ui.Text(c, formatCount(n)).FontSize(12).FontWeight(500).TextColor(pal.textMuted).FontFeatures("tnum")
+	})
+}

@@ -1,0 +1,56 @@
+set positional-arguments
+
+repo := "vlang/v"
+shots := "build/shots"
+
+default:
+    @just --list
+
+# Run the app, e.g. `just run vlang/v --prs` or `just run https://github.com/vlang/v/pull/42`
+run *args="vlang/v":
+    go run . "$@"
+
+# Live reload while developing
+dev:
+    go tool mygo dev
+
+# Vet and run the tests, which run the views without a window
+test:
+    go vet ./...
+    go test ./...
+
+# Render the list, detail and diff views with live data into build/shots
+shots:
+    mkdir -p {{shots}}
+    SNAP=$PWD/{{shots}} go test -run 'Screenshots|AnimFilm' -count=1 .
+    @echo "Screenshots in {{shots}}"
+
+# Fetch one page of a repository without a window
+check repository=repo:
+    go run . {{repository}} --check
+
+# Format the code
+fmt:
+    gofmt -w *.go
+
+# Build Github.app and a .dmg in build/
+app:
+    go tool mygo build
+
+# Install Github.app into ~/Applications
+install: app
+    mkdir -p ~/Applications
+    rm -rf ~/Applications/Github.app
+    cp -R build/darwin-$(go env GOARCH)/Github.app ~/Applications/
+
+clean:
+    rm -rf build
+
+# Run with every frame slower than 30 ms logged to build/frames.log, to catch a stall
+trace *args="vlang/v":
+    mkdir -p build
+    MYGO_FRAME_STATS=30 go run . "$@" 2>&1 | tee build/frames.log
+
+# Scroll a large pull request's diff headlessly and report the slowest frames
+perf number="31692":
+    PERF={{number}} go test -run DiffScrollPerf -count=1 -v .

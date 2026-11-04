@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/plugins/sqlite"
+)
+
+// Repositories to switch to: those opened before, most recent first, and
+// those of the gh account, by when they were last pushed to.
+
+func loadRecentRepositories() ([]Repository, error) {
+	db, err := database()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(context.Background(), `SELECT name FROM recent_repositories ORDER BY opened DESC LIMIT 30`)
+	if err != nil {
+		return nil, err
+	}
+	var repos []Repository
+	for _, v := range rows.Values {
+		if r, err := parseRepository(str(v[0])); err == nil {
+			repos = append(repos, r)
+		}
+	}
+	return repos, nil
+}
+
+func storeRecentRepository(repo Repository) error {
+	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
+		_, err := db.Execute(ctx, `INSERT OR REPLACE INTO recent_repositories (key, name, opened) VALUES (?, ?, ?)`,
+			repo.lower(), repo.String(), time.Now().UnixMilli())
+		return err
+	})
+}
+
+// lastRepository is the repository opened last, for a launch without one.
+func lastRepository() (Repository, bool) {
+	repos, err := loadRecentRepositories()
+	if err != nil || len(repos) == 0 {
+		return Repository{}, false
+	}
+	return repos[0], true
+}
+
+func fetchAccountRepositories(ctx context.Context) ([]Repository, error) {
+	out, err := runGHRaw(ctx, "api", "user/repos?sort=pushed&per_page=100&affiliation=owner,collaborator,organization_member",
+		"--jq", ".[].full_name")
+	if err != nil {
+		return nil, err
+	}
+	var repos []Repository
+	for _, line := range strings.Fields(out) {
+		var name string
+		if json.Unmarshal([]byte(line), &name) != nil {
+			name = line
+		}
+		if r, err := parseRepository(name); err == nil {
+			repos = append(repos, r)
+		}
+	}
+	return repos, nil
+}
+
+// loadRepositoryChoices reads the recent repositories and, once a session,
+// the account's.
+func (a *App) loadRepositoryChoices() {
+	fetchAccount := !a.accountReposAsked
+	a.accountReposAsked = true
+	a.spawn(func() {
+		if recent, err := loadRecentRepositories(); err == nil {
+			a.post(func() { a.recentRepos = recent })
+		}
+		if !fetchAccount {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		account, err := fetchAccountRepositories(ctx)
+		a.post(func() {
+			a.accountRepos = account
+			if err != nil {
+				a.accountReposError = err.Error()
+			}
+		})
+	})
+}
+
+// rememberRepository puts repo first among the recent ones.
+func (a *App) rememberRepository(repo Repository) {
+	recent := []Repository{repo}
+	for _, r := range a.recentRepos {
+		if r.lower() != repo.lower() {
+			recent = append(recent, r)
+		}
+	}
+	a.recentRepos = recent
+	a.spawn(func() { storeRecentRepository(repo) })
+}
+
+// switchRepository opens another repository's pull requests.
+func (a *App) switchRepository(repo Repository) {
+	a.openDestination(GithubDestination{Repo: repo, Kind: KindPRs})
+}
+
+func (a *App) openRepositoryPicker() {
+	a.pal.open, a.pal.mode = true, paletteRepositories
+	a.pal.query, a.pal.index, a.pal.reveal = "", 0, true
+	a.loadRepositoryChoices()
+}

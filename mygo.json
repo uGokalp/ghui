@@ -1,0 +1,7 @@
+{
+  "name": "Github",
+  "identifier": "com.umurgokalp.ghui",
+  "version": "0.1.0",
+  "urlSchemes": ["ghui"],
+  "out": "build"
+}

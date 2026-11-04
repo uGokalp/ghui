@@ -1,0 +1,75 @@
+# AGENTS.md
+
+ghui is a desktop browser for a GitHub repository's issues and pull requests,
+written in Go with [MyGo](https://github.com/egoist/mygo)'s native UI (package
+`ui`, drawn on the GPU, no webview). It is a port of
+[vlang/ghui](https://github.com/vlang/ghui); keep its features and behavior.
+All GitHub access goes through the `gh` CLI, never a token of its own.
+
+## Commands
+
+```sh
+just run vlang/v      # run the app on its pull requests (--issues for issues)
+just test             # go vet + go test; views run headless with ui.Tester
+just shots            # PNGs of the list, detail and diff views with live data
+just check vlang/v    # fetch one page without a window
+just app              # Github.app and a .dmg in build/
+just install          # copy Github.app into ~/Applications
+just trace vlang/v    # run, logging frames over 30 ms to build/frames.log
+just perf 31692       # scroll a large PR's diff headlessly, slowest frames
+```
+
+Run `just test` after every change, and `just app` before reporting a
+feature done. For UI changes, run `just shots` and look at the PNGs.
+
+## Layout
+
+- `main.go`: arguments, `--check`, the menu, the window, deep links (`ghui://`).
+- `app.go`: `App`, all state and its transitions (lists, detail, writes,
+  references, CI, ChatGPT review). Only the main thread touches it.
+- `issues.go`, `detail.go`: GraphQL queries and decoding, progressive fetches.
+- `actions.go`: writes (close, merge, ready, comment), diff, CI runs.
+- `store.go`: the SQLite cache (MyGo's sqlite plugin, no cgo).
+- `links.go`: GitHub URL parsing and Markdown reference linking.
+- `chatgpt.go`: the ChatGPT review flow and Firefox history lookup.
+- `theme.go`: kero's look: the wash, the card, the palette (light and dark).
+- `chrome.go`: the window's shell, the card's toolbar, tabs, animations.
+  The toolbar keeps its controls in fixed slots, so switching Open/Closed or
+  Conversation/Files moves nothing.
+- `view.go`, `sidebar.go`, `detail_view.go`, `diff.go`: the views. The diff is
+  godiff's: a file tree in the sidebar, then one `ui.List` of a summary card
+  and file cards with sticky headers and `editor.DiffView`s.
+  The detail is one `ui.List` too (header, description, comments, form),
+  so a long thread builds only the cards in view.
+- `pr.go`: what pull requests show beyond issues: GitHub-style labels, the
+  author's association, the review's verdict, CI state and the checks card.
+- `palette.go`: the ⌘K command palette: commands, loaded items, diff files;
+  in its repository mode (⌘O), the repositories to switch to.
+- `repos.go`: recent repositories (SQLite) and the gh account's; a launch
+  without arguments reopens the last one.
+- `automation_e2e.go`: `go build -tags e2e` adds MyGo's automation plugin;
+  run with `MYGO_AUTOMATION=<socket>` to drive the real window (input,
+  capture) without Accessibility access. See its docs in MyGo.
+- `ghui_test.go`: unit and view tests with a fake `gh` (`fakeGH`).
+- `third_party/mygo`: MyGo v0.7.4 with one fix, used through `replace` in
+  `go.mod`: a patch's diff gutter is sized for the file's line numbers, not
+  the hunk's line count (`ui/editor/diffview.go`, `sideOptions`). Drop it
+  once upstream has the fix.
+
+## Rules
+
+- No cgo. Everything builds with `CGO_ENABLED=0`.
+- Background work runs in goroutines and publishes with `a.post`, which is
+  `Window.Update` (a queue in tests). Never block the main thread on `gh`.
+- Reads carry a generation and a context; reject stale results and cancel
+  obsolete reads. Writes are never cancelled by navigation, and their
+  results stop older reads so they cannot restore stale state.
+- Arguments go to `gh` as a list, never through a shell.
+- Keep build values (`ui.Element`, `*ui.Context`) out of app state; store
+  `ui.Handle`, `ui.ListState` and model data. See the
+  `.agents/skills/mygo-maintenance` skill and the MyGo docs at
+  `$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/docs/ui`.
+- Tests use a temporary database (`GHGUI_DB_PATH`, set in `TestMain`),
+  never the user's. Tests never depend on the network or wall-clock time; fake `gh` with
+  `fakeGH` and run background work through `testApp`'s queue.
+- Good code is self-documenting: comment only what the code cannot say.
