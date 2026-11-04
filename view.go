@@ -221,12 +221,16 @@ func (a *App) issueRow(c *ui.Context, i Issue, now time.Time) {
 	row := ui.Row(c).Gap(10).Padding(pad, 16, pad, 16).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.divider).
 		Cursor(ui.CursorPointer).Label(i.Kind.Singular() + " #" + strconv.Itoa(i.Number) + ": " + i.Title + ". Open description and comments.")
 	bg := ui.Transparent
+	onKey := a.keyRowShown && a.keyRow == i.Number
 	switch {
 	case selected:
 		bg = t.Accent.Alpha(0.08)
 		row.InsetShadow(3, 0, 0, 0, t.Accent)
-	case row.Hovered():
+	case onKey || row.Hovered():
 		bg = pal.rowHover
+	}
+	if onKey && !selected {
+		row.InsetShadow(3, 0, 0, 0, t.Accent.Alpha(0.55))
 	}
 	row.Background(row.AnimateColor("bg", bg, quick))
 	number := i.Number

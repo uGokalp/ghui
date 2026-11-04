@@ -50,6 +50,13 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   Tabs and favorites (starred repositories, in the sidebar and first in ⌘O)
   are saved in SQLite; deep links and cross-repository links open in their
   repository's tab.
+- `commands.go`: every command (id, scope, default keys, action). Keys, the
+  ⌘K palette, the menu bar (`menu.go`) and Settings all read this list;
+  add a command here rather than a `c.Shortcut` in a view. `keys.go` names
+  keys (saved as `cmd+shift+r`, shown as ⇧⌘R) and says which a menu takes.
+- `settings.go`: ⌘, Settings: recording shortcuts (a key taken from a
+  command where both can run moves, with a notice), and the general
+  preferences, all kept in SQLite's `settings`.
 - `repos.go`: recent repositories (SQLite) and the gh account's; a launch
   without arguments reopens the last one.
 - `automation_e2e.go`: `go build -tags e2e` adds MyGo's automation plugin;

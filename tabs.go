@@ -25,6 +25,21 @@ type Workspace struct {
 	nextID   int
 	wake     chan struct{}
 	tabSaves orderedSave
+	// closed are the tabs closed, last last, for reopening.
+	closed []savedTab
+
+	// keys are the user's keys of the commands whose defaults they changed.
+	keys          map[string][]Binding
+	keySaves      orderedSave
+	onKeysChanged func()
+	// menuKeys are the keys the menu bar has; the views leave them to it.
+	menuKeys  map[Binding]bool
+	menuItems map[string]*mygo.MenuItem
+	menuBuilt bool
+	settings  settingsState
+
+	density, diffLayout int
+	prefSaves           orderedSave
 
 	// favorites are the starred repositories, shared by every tab.
 	favorites     []Repository
@@ -41,8 +56,9 @@ type Workspace struct {
 
 func newWorkspace() *Workspace {
 	return &Workspace{
-		wake:    make(chan struct{}, 1),
-		drafts:  map[string]map[int]string{},
+		wake:   make(chan struct{}, 1),
+		drafts: map[string]map[int]string{},
+		keys:   map[string][]Binding{}, menuKeys: map[Binding]bool{},
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
 	}
 }
@@ -72,8 +88,9 @@ func (w *Workspace) add(repo Repository, kind ItemKind) *App {
 	if cur := w.current(); cur != nil {
 		a.recentRepos, a.accountRepos = cur.recentRepos, cur.accountRepos
 		a.accountReposAsked = cur.accountRepos != nil
-		a.density, a.compact, a.diffLayout = cur.density, cur.compact, cur.diffLayout
 	}
+	a.setDensity(w.density)
+	a.setDiffLayout(w.diffLayout)
 	w.tabs = slices.Insert(w.tabs, min(w.active+1, len(w.tabs)), a)
 	return a
 }
@@ -127,6 +144,7 @@ func (w *Workspace) close(i int) {
 		return
 	}
 	w.tabs[i].retire()
+	w.closed = append(w.closed, savedTab{w.tabs[i].repo, w.tabs[i].kind})
 	w.tabs = slices.Delete(w.tabs, i, i+1)
 	if w.active > i || w.active == len(w.tabs) {
 		w.active--
@@ -141,11 +159,24 @@ func (w *Workspace) closeOthers(keep int) {
 	for i, a := range w.tabs {
 		if i != keep {
 			a.retire()
+			w.closed = append(w.closed, savedTab{a.repo, a.kind})
 		}
 	}
 	w.tabs = []*App{w.tabs[keep]}
 	w.active = 0
 	w.activate(0)
+}
+
+// reopen opens the tab closed last again.
+func (w *Workspace) reopen() {
+	if len(w.closed) == 0 {
+		return
+	}
+	t := w.closed[len(w.closed)-1]
+	w.closed = w.closed[:len(w.closed)-1]
+	a := w.show(t.repo, t.kind)
+	a.changeKind(t.kind)
+	a.startFetch(false)
 }
 
 func (w *Workspace) newTab() {
@@ -181,6 +212,7 @@ func (w *Workspace) view(c *ui.Context) {
 	// Each tab's elements are its own, so one tab's fields and animations
 	// do not carry into another's.
 	ui.Column(c.Key(a.id)).Fill().AlignItems(ui.Stretch).Children(func() { a.view(c) })
+	w.syncPreferences(a)
 }
 
 // pollCICounts reads the shown tab's CI counts every ciPollInterval while
@@ -322,7 +354,7 @@ func (a *App) tabStrip(c *ui.Context, pal *palette) {
 		for i, t := range w.tabs {
 			a.tab(c, pal, i, t)
 		}
-		iconButton(c, iconPlus, "New tab (⌘T)").Shrink(0).OnClick(w.newTab)
+		iconButton(c, iconPlus, "New tab"+a.hint("tab.new")).Shrink(0).OnClick(w.newTab)
 	})
 }
 
@@ -376,7 +408,7 @@ func (a *App) tab(c *ui.Context, pal *palette, i int, t *App) {
 				name.TextColor(either(on, pal.text, pal.textMuted))
 			})
 		})
-		closeTab := ui.ButtonBase(c).Size(20, 20).Radius(5).Center().Shrink(0).Label("Close tab").Tooltip("Close tab (⌘W)")
+		closeTab := ui.ButtonBase(c).Size(20, 20).Radius(5).Center().Shrink(0).Label("Close tab").Tooltip("Close tab" + a.hint("tab.close"))
 		closeTab.Background(closeTab.AnimateColor("bg", either(closeTab.Hovered(), pal.rowHover, ui.Transparent), quick))
 		closeTab.TextColor(pal.textMuted).OnClick(func() { w.close(i) }).Children(func() { ui.Icon(c, iconX).Size(12, 12) })
 		if len(w.tabs) == 1 || (!on && !hovered) {

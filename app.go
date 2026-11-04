@@ -81,6 +81,12 @@ type App struct {
 	id     int
 	begun  bool
 	closed bool
+	// keyRow is the number of the list's row the keyboard is on, shown
+	// once a key moves it.
+	keyRow          int
+	keyRowShown     bool
+	focusCommentBox bool
+	commentHandle   ui.Handle
 	// postFn replaces post in tests, which run without a window.
 	postFn func(func())
 	// bg tracks background work, so tests can wait for it.
@@ -615,6 +621,7 @@ func (a *App) openIssue(number int) {
 		return
 	}
 	a.pendingURLDiff = false
+	a.keyRow = number
 	if number != a.diffFor {
 		a.dropDiff()
 	}

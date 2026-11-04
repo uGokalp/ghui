@@ -57,7 +57,7 @@ func (a *App) sidebar(c *ui.Context, pal *palette) {
 	ui.Column(c).Width(sidebarWidth).Shrink(0).Children(func() {
 		ui.Row(c).Height(titleBarHeight).Shrink(0).Padding(0, 10).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
 			ui.Spacer(c)
-			iconButton(c, iconHash, "Open pull request… (⌘G)").OnClick(a.showOpenPR)
+			iconButton(c, iconHash, "Open pull request…"+a.hint("goto")).OnClick(a.showOpenPR)
 		})
 		if a.activeIssue > 0 && a.diffVisible {
 			a.diffSidebar(c, pal)
@@ -115,7 +115,7 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 	url := "https://github.com/" + a.repo.String()
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 		h := ui.ButtonBase(c.Key("repo")).Grow(1).MinWidth(0).Height(30).Padding(0, 8, 0, rowInset).Gap(4).Radius(8).AlignItems(ui.Center).
-			Justify(ui.Start).Label("Switch repository").Tooltip(a.repo.String() + " · Switch repository (⌘O)")
+			Justify(ui.Start).Label("Switch repository").Tooltip(a.repo.String() + " · Switch repository" + a.hint("repository"))
 		h.Background(h.AnimateColor("bg", either(h.Hovered(), pal.rowHover, ui.Transparent), quick))
 		h.ContextMenu(func(m *ui.Menu) {
 			if m.Item("Switch Repository…").Chosen() {
@@ -159,11 +159,11 @@ func (a *App) navigation(c *ui.Context, pal *palette) {
 		icon  *ui.SVG
 		label string
 		key   string
-	}{{KindPRs, iconPROpen, "Pull requests", "⌘1"}, {KindIssues, iconIssueOpen, "Issues", "⌘2"}} {
+	}{{KindPRs, iconPROpen, "Pull requests", "prs"}, {KindIssues, iconIssueOpen, "Issues", "issues"}} {
 		kind := item.kind
 		selected := a.kind == kind
 		row := ui.ButtonBase(c.Key(kind.key())).Justify(ui.Start).Height(34).Padding(0, 10, 0, rowInset).Gap(10).Radius(8).AlignItems(ui.Center).
-			Label(item.label).Tooltip(item.label + " (" + item.key + ")")
+			Label(item.label).Tooltip(item.label + a.hint(item.key))
 		// Every row has room for the chosen row's edge, so choosing one
 		// moves nothing.
 		row.Border(1, ui.Transparent)
@@ -199,7 +199,10 @@ func (a *App) navigation(c *ui.Context, pal *palette) {
 func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 	ui.Row(c).Height(40).Shrink(0).Padding(0, 12, 4, 12).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
 		iconButton(c, iconExternal, "Open "+a.repo.String()+" on GitHub").OnClick(func() { openBrowser("https://github.com/" + a.repo.String()) })
-		iconButton(c, iconSearch, "Search commands, "+a.kind.Plural()+" and files (⌘K)").OnClick(a.togglePalette)
+		iconButton(c, iconSearch, "Search commands, "+a.kind.Plural()+" and files"+a.hint("palette")).OnClick(a.togglePalette)
+		if a.ws != nil {
+			iconButton(c, iconSettings, "Settings"+a.hint("settings")).OnClick(func() { a.ws.openSettings(settingsGeneral) })
+		}
 		ui.Spacer(c)
 		actions := "https://github.com/" + a.repo.String() + "/actions"
 		ci := ui.ButtonBase(c).Height(26).Padding(0, 2).Radius(6).AlignItems(ui.Center).Label("GitHub Actions").

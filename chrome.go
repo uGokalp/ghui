@@ -66,49 +66,14 @@ func (a *App) view(c *ui.Context) {
 	})
 	a.openPRDialog(c)
 	a.paletteView(c, pal)
+	a.settingsView(c, pal)
 }
 
 // typing tells whether a text field has the keys, which single-letter
 // shortcuts leave to it.
 func (a *App) typing(c *ui.Context) bool {
-	return a.pal.open || a.openPRVisible || a.searchHandle.Focused(c) || a.diffFilterHandle.Focused(c)
-}
-
-func (a *App) shortcuts(c *ui.Context) {
-	if c.Shortcut(ui.Cmd, ui.KeyR) || c.Shortcut(0, ui.KeyF5) {
-		a.refresh()
-	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) {
-		if target, ok := a.chatgptReviewShortcutTarget(); ok {
-			a.startChatgptReview(target)
-		}
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
-		switch {
-		case a.diffVisible:
-			a.diffFilterHandle.Focus()
-		case a.activeIssue == 0:
-			a.searchHandle.Focus()
-		}
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyK) {
-		a.togglePalette()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyO) {
-		a.openRepositoryPicker()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyG) {
-		a.showOpenPR()
-	}
-	if c.Shortcut(ui.Cmd, ui.Key1) {
-		a.selectKind(KindPRs)
-	}
-	if c.Shortcut(ui.Cmd, ui.Key2) {
-		a.selectKind(KindIssues)
-	}
-	if c.Shortcut(0, ui.KeyEscape) || c.Shortcut(ui.Cmd, ui.KeyBracketLeft) || c.Shortcut(ui.Alt, ui.KeyLeft) || c.Shortcut(0, ui.KeyBack) {
-		a.back()
-	}
+	return a.pal.open || a.openPRVisible || (a.ws != nil && a.ws.settings.open) ||
+		a.searchHandle.Focused(c) || a.diffFilterHandle.Focused(c) || a.commentHandle.Focused(c)
 }
 
 // iconButton is a quiet square button with an icon, as in a toolbar.
@@ -222,15 +187,16 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 	ui.Row(c).Height(headerH).Shrink(0).Padding(0, 10, 0, 14).Gap(8).AlignItems(ui.Center).DragWindow().
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.divider).Children(func() {
 		loading := a.loading
-		tip := "Refresh " + a.kind.Plural() + " (⌘R)"
+		refresh := a.hint("refresh")
+		tip := "Refresh " + a.kind.Plural() + refresh
 		switch {
 		case a.diffVisible:
-			loading, tip = a.diffLoading, "Refresh the diff (⌘R)"
+			loading, tip = a.diffLoading, "Refresh the diff"+refresh
 		case a.activeIssue > 0:
-			loading, tip = a.detailLoading, "Refresh "+strings.ToLower(a.kind.Singular())+" and comments (⌘R)"
+			loading, tip = a.detailLoading, "Refresh "+strings.ToLower(a.kind.Singular())+" and comments"+refresh
 		}
 		if a.activeIssue > 0 {
-			iconButton(c, iconBack, "Back to "+a.kind.Label()+" (Esc)").OnClick(a.closeIssue)
+			iconButton(c, iconBack, "Back to "+a.kind.Label()+a.hint("back")).OnClick(a.closeIssue)
 		}
 		switch {
 		case a.activeIssue == 0:
@@ -268,7 +234,7 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 					return
 				}
 				ui.ButtonBase(c).Height(26).Padding(0, 8).Gap(5).Radius(6).AlignItems(ui.Center).TextColor(pal.textMuted).
-					Label("Jump to comments").Tooltip("Jump to comments").Disabled(!a.detailLoaded && !a.detailCommentsLoaded).
+					Label("Jump to comments").Tooltip("Jump to comments" + a.hint("item.comments")).Disabled(!a.detailLoaded && !a.detailCommentsLoaded).
 					OnClick(func() { a.jumpToComments = true }).Children(func() {
 					ui.Icon(c, iconComment).Size(15, 15)
 					ui.Textf(c, "%d", a.detail.Issue.Comments).FontSize(12).FontFeatures("tnum")

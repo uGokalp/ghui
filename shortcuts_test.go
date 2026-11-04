@@ -1,0 +1,209 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestBindingNames(t *testing.T) {
+	for _, b := range []Binding{key(ui.Cmd, ui.KeyR), key(ui.Cmd|ui.Shift, ui.KeyBracketRight), key(ui.Ctrl|ui.Shift, ui.KeyTab),
+		key(0, ui.KeyJ), key(ui.Alt, ui.KeyDown), key(0, ui.KeyF5), key(ui.Cmd, ui.KeyComma)} {
+		got, ok := parseBinding(b.String())
+		if !ok || got != b {
+			t.Errorf("%q parsed as %v, %v", b.String(), got, ok)
+		}
+	}
+	if mac {
+		if got := key(ui.Cmd|ui.Shift, ui.KeyR).Label(); got != "⇧⌘R" {
+			t.Errorf("label = %q", got)
+		}
+	}
+	if key(0, ui.KeyJ).accelerator() != "" || key(0, ui.KeyJ).whileTyping() {
+		t.Error("a plain letter belongs to typing, not to the menu")
+	}
+	if key(ui.Ctrl, ui.KeyTab).accelerator() != "Ctrl+Tab" {
+		t.Errorf("accelerator = %q", key(ui.Ctrl, ui.KeyTab).accelerator())
+	}
+}
+
+func TestDefaultShortcutsDoNotConflict(t *testing.T) {
+	a, _ := testApp(t, KindPRs)
+	seen := map[string]bool{}
+	for _, cmd := range commands {
+		if seen[cmd.id] {
+			t.Errorf("command %q twice", cmd.id)
+		}
+		seen[cmd.id] = true
+		if cmd.title == "" || cmd.run == nil {
+			t.Errorf("command %q has no title or action", cmd.id)
+		}
+		for _, b := range cmd.keys {
+			for _, other := range a.conflicts(cmd, b) {
+				t.Errorf("%s is both %q and %q", b.Label(), cmd.id, other.id)
+			}
+		}
+	}
+	for _, m := range menuLayout {
+		for _, id := range m.ids {
+			if id != "" && (commandByID(id) == nil || menuTitles[id] == "") {
+				t.Errorf("menu item %q has no command or title", id)
+			}
+		}
+	}
+}
+
+func TestListKeyboardNavigation(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
+	f.install(t)
+	a, _ := testApp(t, KindIssues)
+	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Bug"}, {Kind: KindIssues, Number: 6, State: "OPEN", Title: "Other"}}
+	a.loadedState = "OPEN"
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	tt.Key(0, ui.KeyJ)
+	tt.Frame()
+	if !a.keyRowShown || a.keyRow != 5 {
+		t.Fatalf("j should land on the first row: %d %v", a.keyRow, a.keyRowShown)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	tt.Key(0, ui.KeyX)
+	tt.Frame()
+	if a.keyRow != 6 || !a.selected[6] {
+		t.Errorf("↓ then x should select #6: row %d selected %v", a.keyRow, a.selected)
+	}
+	tt.Key(0, ui.KeyK)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.activeIssue != 5 {
+		t.Errorf("Enter should open #5, open is %d", a.activeIssue)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.activeIssue != 0 || a.keyRow != 5 {
+		t.Errorf("Esc should go back to the list on #5: open %d row %d", a.activeIssue, a.keyRow)
+	}
+
+	a.searchHandle.Focus()
+	tt.Frame()
+	tt.Key(0, ui.KeyJ)
+	tt.Frame()
+	if a.keyRow != 5 {
+		t.Error("j typed in the filter should not move the row")
+	}
+}
+
+func TestConversationAndFilesKeys(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": ""}}
+	f.install(t)
+	a, _ := testApp(t, KindPRs)
+	a.activeIssue, a.detailLoaded = 7, true
+	a.detail.Issue = Issue{Kind: KindPRs, Number: 7, State: "OPEN"}
+	a.diffFor, a.diffLoaded = 7, true
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	tt.Frame()
+	if !a.diffVisible {
+		t.Fatal("⌘⇧F should show the files")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	tt.Frame()
+	if a.diffVisible {
+		t.Fatal("⌘⇧C should show the conversation")
+	}
+	tt.Key(ui.Cmd, ui.KeyE)
+	tt.Frame()
+	if !a.diffVisible {
+		t.Error("⌘E should switch to the files")
+	}
+	a.setDensity(0)
+	tt.Key(ui.Cmd, ui.KeyBracketLeft)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyBracketLeft)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyD)
+	tt.Frame()
+	if a.activeIssue != 0 || a.density != 1 || !a.compact {
+		t.Errorf("back twice then ⌘⇧D: open %d density %d", a.activeIssue, a.density)
+	}
+}
+
+func TestRecordShortcutInSettings(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
+	f.install(t)
+	w, q := testWorkspace(t)
+	a := w.show(Repository{"vlang", "v"}, KindPRs)
+	tt := ui.NewTester(w.view, 1400, 860)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeySlash)
+	tt.Frame()
+	if !w.settings.open || w.settings.section != settingsShortcuts || !tt.HasText("Keyboard shortcuts") {
+		t.Fatalf("⌘/ should open the shortcuts: %v", w.settings)
+	}
+	refresh := commandByID("refresh")
+	w.settings.query = "refresh"
+	tt.Frame()
+	if err := tt.Click(key(ui.Cmd, ui.KeyR).Label() + " for Refresh"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if w.settings.recording != "refresh" {
+		t.Fatalf("recording %q", w.settings.recording)
+	}
+	tt.Key(ui.Cmd, ui.KeyT)
+	tt.Frame()
+	if got := w.bindings(refresh); got[0] != key(ui.Cmd, ui.KeyT) || len(got) != 2 {
+		t.Errorf("refresh keys = %v", got)
+	}
+	if len(w.bindings(commandByID("tab.new"))) != 0 || !strings.Contains(w.settings.notice, "New tab") {
+		t.Errorf("⌘T should be taken from New tab: %v, %q", w.bindings(commandByID("tab.new")), w.settings.notice)
+	}
+
+	w.settings.open = false
+	a.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	a.loading = false
+	tt.Frame()
+	generation := a.generation
+	tt.Key(ui.Cmd, ui.KeyT)
+	tt.Frame()
+	if a.generation == generation || a.pal.open {
+		t.Errorf("⌘T should now refresh, not open a tab: generation %d→%d, palette %v", generation, a.generation, a.pal.open)
+	}
+
+	for _, fn := range q.take() {
+		fn()
+	}
+	a.bg.Wait()
+	restored := newWorkspace()
+	restored.applySettings(loadSettings())
+	if got := restored.bindings(refresh); len(got) != 2 || got[0] != key(ui.Cmd, ui.KeyT) {
+		t.Errorf("saved refresh keys = %v", got)
+	}
+
+	w.resetKeys()
+	if len(w.keys) != 0 || w.bindings(refresh)[0] != key(ui.Cmd, ui.KeyR) {
+		t.Errorf("reset left %v", w.keys)
+	}
+}
+
+func TestPreferencesFollowEveryTab(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
+	f.install(t)
+	w, _ := testWorkspace(t)
+	v := w.show(Repository{"vlang", "v"}, KindPRs)
+	tt := ui.NewTester(w.view, 1200, 700)
+	tt.Frame()
+	v.setDensity(1)
+	tt.Frame()
+	other := w.show(Repository{"vlang", "ui"}, KindPRs)
+	if !other.compact || w.density != 1 {
+		t.Errorf("a new tab should take the density: %v %d", other.compact, w.density)
+	}
+}

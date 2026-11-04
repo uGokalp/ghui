@@ -106,6 +106,7 @@ func check(dest GithubDestination) int {
 
 func run(dest GithubDestination, startURL string) {
 	w := newWorkspace()
+	w.applySettings(loadSettings())
 	tabs, active := loadOpenTabs()
 	for _, t := range tabs {
 		w.add(t.repo, t.kind)
@@ -131,31 +132,8 @@ func run(dest GithubDestination, startURL string) {
 		w.win.Show()
 		w.win.Focus()
 	})
-	// Menu items act on the tab shown when they are chosen.
-	act := func(fn func(a *App)) func(*mygo.MenuItem, *mygo.Window) {
-		return func(*mygo.MenuItem, *mygo.Window) { w.post(func() { fn(w.current()) }) }
-	}
 	mygo.App.WhenReady(func() {
-		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-			{Role: mygo.RoleAppMenu},
-			{Label: "File", Submenu: []*mygo.MenuItem{
-				{Label: "New Tab…", Accelerator: "CmdOrCtrl+T", Click: act(func(*App) { w.newTab() })},
-				{Label: "Open Repository…", Accelerator: "CmdOrCtrl+O", Click: act((*App).openRepositoryPicker)},
-				{Label: "Open pull request…", Accelerator: "CmdOrCtrl+G", Click: act((*App).showOpenPR)},
-				mygo.Separator(),
-				{Label: "Close Tab", Accelerator: "CmdOrCtrl+W", Click: act(func(*App) { w.close(w.active) })},
-			}},
-			{Role: mygo.RoleEditMenu},
-			{Label: "View", Submenu: []*mygo.MenuItem{
-				{Label: "Refresh", Accelerator: "CmdOrCtrl+R", Click: act((*App).refresh)},
-				mygo.Separator(),
-				{Label: "Show Next Tab", Accelerator: "Ctrl+Tab", Click: act(func(*App) { w.step(1) })},
-				{Label: "Show Previous Tab", Accelerator: "Ctrl+Shift+Tab", Click: act(func(*App) { w.step(-1) })},
-				mygo.Separator(),
-				{Role: mygo.RoleToggleFullScreen},
-			}},
-			{Role: mygo.RoleWindowMenu},
-		}))
+		mygo.App.SetMenu(w.menu())
 		w.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "GitHub · " + dest.Repo.String(),
 			Width:     1440,

@@ -87,7 +87,7 @@ type paletteItem struct {
 
 func (a *App) togglePalette() {
 	a.pal.open = !a.pal.open || a.pal.mode != paletteCommands
-	a.pal.mode, a.pal.newTab = paletteCommands, false
+	a.pal.mode, a.pal.newTab, a.pal.matches = paletteCommands, false, nil
 	a.pal.query, a.pal.index, a.pal.reveal = "", 0, true
 }
 
@@ -143,67 +143,20 @@ func (a *App) paletteItems() []paletteItem {
 		return a.repositoryItems()
 	}
 	var items []paletteItem
-	command := func(title, keys, words string, svg *ui.SVG, run func()) {
-		items = append(items, paletteItem{group: groupCommand, icon: svg, title: title, keys: keys, words: words, run: run})
-	}
 	if n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(a.pal.query), "#")); err == nil && n > 0 {
 		items = append(items, paletteItem{group: groupTop, icon: iconHash, title: fmt.Sprintf("Open #%d", n), detail: a.repo.String(),
 			run: func() { a.openNumber(n) }})
 	}
-	command("Pull requests", "⌘1", "prs pulls", iconPROpen, func() { a.selectKind(KindPRs) })
-	command("Issues", "⌘2", "", iconIssueOpen, func() { a.selectKind(KindIssues) })
-	if a.activeIssue == 0 {
-		other, title := "CLOSED", "Show closed "+a.kind.Plural()
-		if a.state == "CLOSED" {
-			other, title = "OPEN", "Show open "+a.kind.Plural()
-		}
-		command(title, "", "state", iconFilter, func() { a.selectState(other) })
-		command("Filter "+a.kind.Plural(), "⌘F", "search find", iconSearch, func() { a.searchHandle.Focus() })
-	}
 	if r, ok := typedRepository(a.pal.query); ok && strings.Contains(a.pal.query, "/") {
 		items = append(items, paletteItem{group: groupTop, icon: iconRepo, title: "Open repository " + r.String(), run: func() { a.switchRepository(r) }})
 	}
-	command("Go to pull request…", "⌘G", "open number", iconHash, a.showOpenPR)
-	command("Switch repository…", "⌘O", "repo open change project", iconRepo, a.openRepositoryPicker)
-	if a.ws != nil {
-		command("New tab…", "⌘T", "repository open add", iconPlus, a.ws.newTab)
-		if a.isFavorite(a.repo) {
-			command("Remove "+a.repo.String()+" from favorites", "", "star unstar favourite", iconStar, func() { a.ws.toggleFavorite(a.repo) })
-		} else {
-			command("Add "+a.repo.String()+" to favorites", "", "star favourite pin", iconStarFilled, func() { a.ws.toggleFavorite(a.repo) })
+	for _, cmd := range commands {
+		if cmd.unlisted || cmd.id == "palette" || !cmd.enabled(a) {
+			continue
 		}
-		if len(a.ws.tabs) > 1 {
-			command("Close tab", "⌘W", "repository remove", iconX, func() { a.ws.close(a.ws.active) })
-			command("Next tab", "⌃⇥", "repository switch", iconRepo, func() { a.ws.step(1) })
-			command("Previous tab", "⌃⇧⇥", "repository switch", iconRepo, func() { a.ws.step(-1) })
-		}
+		items = append(items, paletteItem{group: groupCommand, icon: cmd.icon, title: cmd.titleFor(a), keys: a.keysLabel(cmd),
+			words: cmd.words, run: func() { cmd.run(a) }})
 	}
-	if a.activeIssue > 0 {
-		target := a.detail.Issue.githubURL(a.repo)
-		if a.kind == KindPRs {
-			if a.diffVisible {
-				command("Conversation", "", "discussion comments", iconComment, a.closeDiff)
-				layout, other := "Split diff", 1
-				if a.diffLayout == 1 {
-					layout, other = "Unified diff", 0
-				}
-				command(layout, "", "layout side by side", iconSplit, func() { a.diffLayout = other })
-				command("Collapse all files", "", "fold", iconFold, func() { a.setAllFolded(true) })
-				command("Expand all files", "", "unfold", iconUnfold, func() { a.setAllFolded(false) })
-				command("Filter files", "⌘F", "search find", iconSearch, func() { a.diffFilterHandle.Focus() })
-			} else {
-				command("Files changed", "", "diff review changes", iconFile, a.showDiff)
-			}
-			command("Checks on GitHub", "", "ci actions", iconExternal, func() { openBrowser(target + "/checks") })
-		}
-		command("Open on GitHub", "", "browser web", iconExternal, func() { openBrowser(target) })
-		command("Copy GitHub URL", "", "link clipboard", iconHash, func() { a.copyText(target) })
-		command("Back to "+a.kind.Label(), "Esc", "list", iconBack, a.closeIssue)
-	} else {
-		command("Open "+a.repo.String()+" on GitHub", "", "browser web", iconExternal, func() { openBrowser("https://github.com/" + a.repo.String()) })
-	}
-	command("GitHub Actions runs", "", "ci workflows", iconExternal, func() { openBrowser("https://github.com/" + a.repo.String() + "/actions") })
-	command("Refresh", "⌘R", "reload", iconRefresh, a.refresh)
 	if a.diffVisible {
 		for i, f := range a.diffFiles {
 			dir, name := splitPath(f.name)

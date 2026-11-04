@@ -493,7 +493,7 @@ func (a *App) commentForm(c *ui.Context) {
 	ui.Column(c.Key(fmt.Sprintf("new_comment_%s_%d", a.kind.key(), number))).Gap(10).Margin(8, 0, 0, 0).Children(func() {
 		ui.Text(c, "Add a comment").FontSize(16).Bold()
 		draft := a.commentDrafts[number]
-		area := ui.TextArea(c, &draft).Lines(5, 16).Disabled(posting).Label("Comment").Placeholder("Leave a comment").
+		area := ui.TextArea(c, &draft).Lines(5, 16).Disabled(posting).Label("Comment").Placeholder("Leave a comment").Bind(&a.commentHandle).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEnter && k.Mods == ui.Cmd {
 					a.setCommentDraft(number, k.Text())
@@ -504,6 +504,10 @@ func (a *App) commentForm(c *ui.Context) {
 			})
 		if area.Changed() {
 			a.setCommentDraft(number, draft)
+		}
+		if a.focusCommentBox {
+			a.focusCommentBox = false
+			a.commentHandle.Focus()
 		}
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			label := "Comment"

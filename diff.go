@@ -311,31 +311,11 @@ func (a *App) diffView(c *ui.Context, pal *palette) {
 				ui.Text(c, "No changes in this pull request.").FontSize(14).TextColor(pal.textMuted)
 			})
 		case a.diffLoaded:
-			a.diffShortcuts(c)
 			a.diffCards(c, pal)
 		case a.diffLoading:
 			ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Label("Loading changes") })
 		}
 	})
-}
-
-func (a *App) diffShortcuts(c *ui.Context) {
-	if a.typing(c) {
-		return
-	}
-	if c.Shortcut(0, ui.KeyJ) {
-		a.revealFile(min(a.currentFile()+1, len(a.diffFiles)-1))
-	}
-	if c.Shortcut(0, ui.KeyK) {
-		a.revealFile(max(a.currentFile()-1, 0))
-	}
-	if c.Shortcut(0, ui.KeyV) {
-		// Folding changes the rows, so the file is read before it.
-		i := a.currentFile()
-		f := a.diffFiles[i]
-		a.setViewed(f, !a.viewed(f))
-		a.revealFile(i)
-	}
 }
 
 func (a *App) diffCards(c *ui.Context, pal *palette) {
