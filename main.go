@@ -135,6 +135,7 @@ func run(dest GithubDestination, startURL string, state workspaceState, stateErr
 			Vibrancy:       mygo.VibrancySidebar,
 			Content:        ui.View(w.view),
 		})
+		w.startInboxFetch()
 		a := w.show(dest.Repo, dest.Kind)
 		if dest.Number > 0 {
 			w.openURL(startURL)

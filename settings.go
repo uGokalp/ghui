@@ -90,13 +90,13 @@ func (w *Workspace) removeKey(cmd *command, slot int) {
 // savePreferences keeps the general settings for the next launch, once
 // they change.
 func (w *Workspace) savePreferences() {
-	if w.saved == [2]int{w.density, w.diffLayout} {
+	if w.saved == [3]int{w.density, w.diffLayout, w.whitespace} {
 		return
 	}
-	w.saved = [2]int{w.density, w.diffLayout}
-	density, layout := strconv.Itoa(w.density), strconv.Itoa(w.diffLayout)
+	w.saved = [3]int{w.density, w.diffLayout, w.whitespace}
+	density, layout, whitespace := strconv.Itoa(w.density), strconv.Itoa(w.diffLayout), strconv.Itoa(w.whitespace)
 	w.prefSaves.run(w, func() error {
-		return storeSettings(map[string]string{"density": density, "diff_layout": layout})
+		return storeSettings(map[string]string{"density": density, "diff_layout": layout, "diff_whitespace": whitespace})
 	})
 }
 
@@ -110,7 +110,10 @@ func (w *Workspace) applySettings(saved map[string]string) {
 	if n, err := strconv.Atoi(saved["diff_layout"]); err == nil {
 		w.diffLayout = min(max(n, 0), 1)
 	}
-	w.saved = [2]int{w.density, w.diffLayout}
+	if n, err := strconv.Atoi(saved["diff_whitespace"]); err == nil {
+		w.whitespace = min(max(n, 0), 1)
+	}
+	w.saved = [3]int{w.density, w.diffLayout, w.whitespace}
 }
 
 // ---- The view ----
@@ -341,8 +344,11 @@ func (a *App) generalSettings(c *ui.Context, pal *palette) {
 			settingRow(c, pal, "Row density", "How much room each issue and pull request takes in lists"+a.hint("list.compact")+".", true, func() {
 				a.densityControl(c, "set_density")
 			})
-			settingRow(c, pal, "Diff layout", "Show changes one over the other, or side by side"+a.hint("files.layout")+".", false, func() {
+			settingRow(c, pal, "Diff layout", "Show changes one over the other, or side by side"+a.hint("files.layout")+".", true, func() {
 				a.layoutControl(c, "set_layout")
+			})
+			settingRow(c, pal, "Whitespace", "Show or hide lines whose only change is whitespace"+a.hint("files.whitespace")+".", false, func() {
+				a.whitespaceControl(c, "set_whitespace")
 			})
 		})
 	})

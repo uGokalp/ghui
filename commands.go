@@ -32,7 +32,7 @@ func (s scope) overlaps(t scope) bool {
 func (a *App) in(s scope) bool {
 	switch s {
 	case scopeList:
-		return a.activeIssue == 0
+		return a.activeIssue == 0 && !a.inboxShown
 	case scopeItem:
 		return a.activeIssue > 0
 	case scopeConversation:
@@ -137,6 +137,8 @@ var commands = func() []*command {
 			}},
 		{id: "goto", group: groupGeneral, title: "Go to number…", menuTitle: "Go to Number…", words: "open pull request issue number", icon: iconHash,
 			keys: []Binding{key(cmd, ui.KeyG)}, run: (*App).showOpenPR},
+		{id: "inbox", group: groupGeneral, title: "Inbox", words: "reviews requested mentions assigned notifications", icon: iconInbox,
+			keys: []Binding{key(cmdShift, ui.KeyI)}, run: (*App).showInbox},
 		{id: "prs", group: groupGeneral, title: "Pull requests", menuTitle: "Pull Requests", words: "prs pulls", icon: iconPROpen,
 			keys: []Binding{key(cmd, ui.Key1)}, run: func(a *App) { a.selectKind(KindPRs) }},
 		{id: "issues", group: groupGeneral, title: "Issues", icon: iconIssueOpen,
@@ -236,16 +238,40 @@ var commands = func() []*command {
 
 		{id: "files.next", group: groupFiles, title: "Next file", words: "down", scope: scopeFiles, icon: iconFile,
 			keys: []Binding{key(0, ui.KeyJ), key(ui.Alt, ui.KeyDown)}, when: hasDiffFiles,
-			run: func(a *App) { a.revealFile(min(a.currentFile()+1, len(a.diffFiles)-1)) }},
+			label: func(a *App) string { return either(a.guideShown, "Next stop", "Next file") },
+			run: func(a *App) {
+				if a.guideShown {
+					a.guideStep(1)
+					return
+				}
+				a.revealFile(min(a.currentFile()+1, len(a.diffFiles)-1))
+			}},
 		{id: "files.previous", group: groupFiles, title: "Previous file", words: "up", scope: scopeFiles, icon: iconFile,
 			keys: []Binding{key(0, ui.KeyK), key(ui.Alt, ui.KeyUp)}, when: hasDiffFiles,
-			run: func(a *App) { a.revealFile(max(a.currentFile()-1, 0)) }},
+			label: func(a *App) string { return either(a.guideShown, "Previous stop", "Previous file") },
+			run: func(a *App) {
+				if a.guideShown {
+					a.guideStep(-1)
+					return
+				}
+				a.revealFile(max(a.currentFile()-1, 0))
+			}},
+		{id: "files.guide", group: groupFiles, title: "Guided review", menuTitle: "Toggle Guided Review", words: "walkthrough ai agent claude codex tour explain", scope: scopeFiles, icon: iconGuide,
+			keys: []Binding{key(0, ui.KeyG)}, when: hasDiffFiles,
+			label: func(a *App) string { return either(a.guideShown, "Show files", "Guided review") },
+			run:   (*App).toggleGuide},
 		{id: "files.viewed", group: groupFiles, title: "Mark file viewed", words: "review done toggle", scope: scopeFiles, icon: iconCheck,
 			keys: []Binding{key(0, ui.KeyV)}, when: hasDiffFiles, run: (*App).toggleViewed},
 		{id: "files.layout", group: groupFiles, title: "Split diff", menuTitle: "Toggle Split Diff", words: "layout side by side unified toggle", scope: scopeFiles, icon: iconSplit,
 			keys:  []Binding{key(cmdShift, ui.KeyL)},
 			label: func(a *App) string { return either(a.ws.diffLayout == 1, "Unified diff", "Split diff") },
 			run:   func(a *App) { a.ws.diffLayout = 1 - a.ws.diffLayout }},
+		{id: "files.whitespace", group: groupFiles, title: "Hide whitespace changes", menuTitle: "Toggle Whitespace Changes", words: "ignore spaces indentation -w toggle", scope: scopeFiles, icon: iconWhitespace,
+			keys: []Binding{key(cmdShift, ui.KeyW)},
+			label: func(a *App) string {
+				return either(a.ws.whitespace == 1, "Show whitespace changes", "Hide whitespace changes")
+			},
+			run: (*App).toggleWhitespace},
 		{id: "files.fold", group: groupFiles, title: "Collapse file", words: "fold hide", scope: scopeFiles, icon: iconFold,
 			keys: []Binding{key(alt, ui.KeyLeft)}, when: hasDiffFiles, run: func(a *App) { a.foldCurrent(true) }},
 		{id: "files.unfold", group: groupFiles, title: "Expand file", words: "unfold show", scope: scopeFiles, icon: iconUnfold,

@@ -56,6 +56,18 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   and file cards with sticky headers and `editor.DiffView`s.
   The detail is one `ui.List` too (header, description, comments, form),
   so a long thread builds only the cards in view.
+- `whitespace.go`: hiding changes of whitespace alone (`git diff -w`),
+  locally, from the patch GitHub sent; ⇧⌘W and Settings toggle it.
+- `linecomments.go`: commenting on a line of the diff (the gutter's +),
+  and inline comments shown under their lines, as the viewer's
+  annotations; viewer lines map to files' lines through `linesOf`.
+- `inbox.go`: the account's inbox across repositories (review requests,
+  assignments, mentions, its open pull requests), one GraphQL search,
+  shared by every tab and shown in place of a tab's list.
+- `guide.go`, `guide_view.go`: guided review, after codiff's walkthroughs:
+  a digest of the diff with hunk aliases goes to the `claude` CLI (else
+  `codex`), run with no tools in an empty directory; its chapters of stops
+  map back to hunks, the rest are other changes.
 - `pr.go`: what pull requests show beyond issues: GitHub-style labels, the
   author's association, the review's verdict, CI state, the branch line
   under the title and the merge box under the conversation (review,

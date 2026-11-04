@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
@@ -94,10 +95,14 @@ type App struct {
 	detailList            ui.ListState
 	jumpToComments        bool
 
-	diffVisible      bool
-	diffLoading      bool
-	diffLoaded       bool
-	diffFiles        []*diffFile
+	diffVisible bool
+	diffLoading bool
+	diffLoaded  bool
+	diffFiles   []*diffFile
+	// diffPatches are the files as GitHub sent them; diffFiles show them
+	// with whitespace changes hidden while diffHidesSpace.
+	diffPatches      []editor.FilePatch
+	diffHidesSpace   bool
 	diffList         ui.ListState
 	diffFilter       string
 	diffFocus        string
@@ -127,6 +132,19 @@ type App struct {
 	mergeOp   writeOp
 	readyOp   writeOp
 	commentOp writeOp
+	// lineDraft is the comment being written on a line of the diff.
+	lineDraft       *lineDraft
+	lineDraftHandle ui.Handle
+	focusLineDraft  bool
+	lineCommentOp   writeOp
+	// inboxShown shows the account's inbox in place of the tab's list.
+	inboxShown bool
+	// guideShown shows the pull request's guide in place of its files, at
+	// its stop guideStop; guideFiles are the hunks' files it shows.
+	guideShown bool
+	guideStop  int
+	guideList  ui.ListState
+	guideFiles map[string]*diffFile
 	// commentKind and commentBody describe the comment being posted.
 	commentKind ItemKind
 	commentBody string
@@ -195,7 +213,7 @@ func newApp(repo Repository, kind ItemKind) *App {
 		selected: map[int]bool{}, listCache: map[string]IssuePage{}, lists: map[string]*ui.ListState{},
 		detailCache: map[int]CachedDetail{},
 		diffViewed:  map[string]bool{}, diffClosedDirs: map[string]bool{}, diffCollapsed: map[string]bool{}, openCounts: map[ItemKind]int{},
-		closeOp: newWriteOp(), closePROp: newWriteOp(), mergeOp: newWriteOp(), readyOp: newWriteOp(), commentOp: newWriteOp(),
+		closeOp: newWriteOp(), closePROp: newWriteOp(), mergeOp: newWriteOp(), readyOp: newWriteOp(), commentOp: newWriteOp(), lineCommentOp: newWriteOp(),
 		mergeInfos: map[int]MergeInfo{}, mergeInfoPending: map[int]bool{}, mergeInfoFailed: map[int]bool{},
 		markdownCache: map[string]string{},
 	}
@@ -529,6 +547,8 @@ func (a *App) toggleAll() {
 
 func (a *App) refresh() {
 	switch {
+	case a.inboxShown && a.activeIssue == 0:
+		a.ws.startInboxFetch()
 	case a.diffVisible:
 		a.startDiffFetch()
 	case a.activeIssue > 0:
@@ -783,7 +803,7 @@ func (a *App) changeRepository(repo Repository) bool {
 	clear(a.markdownCache)
 	a.issues = nil
 	clear(a.selected)
-	for _, op := range []*writeOp{&a.commentOp, &a.closeOp, &a.closePROp, &a.mergeOp, &a.readyOp} {
+	for _, op := range []*writeOp{&a.commentOp, &a.lineCommentOp, &a.closeOp, &a.closePROp, &a.mergeOp, &a.readyOp} {
 		op.reset()
 	}
 	a.resetMergeInfos()
@@ -807,6 +827,7 @@ func (a *App) openDestination(dest GithubDestination) {
 		a.ws.save()
 	}
 	oldKind := a.kind
+	a.inboxShown = false
 	a.changeKind(dest.Kind)
 	a.closeIssue()
 	if changed || oldKind != a.kind {
@@ -1118,6 +1139,13 @@ func (a *App) back() {
 }
 
 func (a *App) selectKind(kind ItemKind) {
+	if a.inboxShown {
+		a.inboxShown = false
+		a.closeIssue()
+		if kind == a.kind {
+			return
+		}
+	}
 	if kind != a.kind {
 		a.changeKind(kind)
 		a.startFetch(false)

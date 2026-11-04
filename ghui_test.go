@@ -973,3 +973,87 @@ func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
 		t.Errorf("saved tabs %v active %d", state.tabs, state.active)
 	}
 }
+
+func TestWithoutWhitespace(t *testing.T) {
+	p := editor.FilePatch{OldName: "a.go", NewName: "a.go", Hunks: []editor.PatchHunk{
+		{OldStart: 1, OldLines: 3, NewStart: 1, NewLines: 3, Lines: []string{" keep", "-\tx := 1", "+    x := 1", " end"}},
+		{OldStart: 10, OldLines: 2, NewStart: 10, NewLines: 2, Lines: []string{"-a  b", "-c", "+a b", "+d"}},
+	}}
+	got := withoutWhitespace(p)
+	if len(got.Hunks) != 1 || strings.Join(got.Hunks[0].Lines, "|") != "-a  b|-c|+a b|+d" {
+		t.Errorf("hunks = %+v", got.Hunks)
+	}
+	only := editor.FilePatch{OldName: "b.go", NewName: "b.go", Hunks: p.Hunks[:1]}
+	f := newShownDiffFile(only, true)
+	if !f.spaceOnly || f.binary() || f.added != 0 || f.rawAdded != 1 {
+		t.Errorf("file = %+v", f)
+	}
+}
+
+func TestLineComments(t *testing.T) {
+	p := editor.FilePatch{OldName: "a.go", NewName: "a.go", Hunks: []editor.PatchHunk{
+		{OldStart: 10, OldLines: 3, NewStart: 20, NewLines: 3, Lines: []string{" a", "-b", "+B", " c"}},
+		{OldStart: 40, OldLines: 1, NewStart: 50, NewLines: 2, Lines: []string{" d", "+e"}},
+	}}
+	pl := linesOf(p)
+	if got := pl.fileLine(editor.DiffNew, 1); got != 21 {
+		t.Errorf("new line 1 = %d", got)
+	}
+	if got := pl.fileLine(editor.DiffOld, 1); got != 11 {
+		t.Errorf("old line 1 = %d", got)
+	}
+	if got := pl.viewerLine(editor.DiffNew, 51); got != 4 {
+		t.Errorf("viewer line of 51 = %d", got)
+	}
+	args, err := lineCommentArgs(Repository{"o", "r"}, 7, "abc", "a.go", 11, editor.DiffOld, "-x")
+	if err != nil || !slices.Contains(args, "side=LEFT") || !slices.Contains(args, "line=11") || !slices.Contains(args, "body=-x") {
+		t.Errorf("args = %v, %v", args, err)
+	}
+	if !endsOnDeletion("@@ -1 +1 @@\n a\n-b\n") || endsOnDeletion("@@ -1 +1 @@\n-a\n+b") {
+		t.Error("endsOnDeletion")
+	}
+	c, err := decodeLineComment(`{"node_id":"PRRC_1","body":"hi","path":"a.go","line":11,"side":"LEFT","user":{"login":"me"}}`)
+	if err != nil || c.Kind != CommentInline || !c.OldSide || c.Line != 11 {
+		t.Errorf("comment = %+v, %v", c, err)
+	}
+}
+
+func TestDecodeInbox(t *testing.T) {
+	items, err := decodeInbox(`{"data":{
+"reviews":{"nodes":[{"__typename":"PullRequest","number":3,"title":"Fix","url":"https://github.com/o/r/pull/3","isDraft":false,"reviewDecision":"REVIEW_REQUIRED","repository":{"nameWithOwner":"o/r"}}]},
+"assigned":{"nodes":[{"__typename":"PullRequest","number":3,"title":"Fix","url":"https://github.com/o/r/pull/3","repository":{"nameWithOwner":"o/r"}},
+ {"__typename":"Issue","number":9,"title":"Crash","url":"https://github.com/o/s/issues/9","repository":{"nameWithOwner":"o/s"}}]},
+"mentions":{"nodes":[{}]},"authored":{"nodes":[]}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].section != inboxReviews || items[0].Issue.Kind != KindPRs || items[0].Issue.ReviewDecision != "REVIEW_REQUIRED" ||
+		items[1].section != inboxAssigned || items[1].Issue.Kind != KindIssues || items[1].Repo != (Repository{"o", "s"}) {
+		t.Errorf("items = %+v", items)
+	}
+}
+
+func TestGuideResolve(t *testing.T) {
+	patches := []editor.FilePatch{
+		{OldName: "a.go", NewName: "a.go", Hunks: []editor.PatchHunk{{OldStart: 1, NewStart: 1, Lines: []string{"-x", "+y"}}, {OldStart: 9, NewStart: 9, Lines: []string{"+z"}}}},
+		{OldName: "go.sum", NewName: "go.sum", Hunks: []editor.PatchHunk{{OldStart: 1, NewStart: 1, Lines: []string{"+h"}}}},
+		{OldName: "b.go", NewName: "b.go", Hunks: []editor.PatchHunk{{OldStart: 3, NewStart: 3, Lines: []string{"+w"}}}},
+	}
+	digest, refs := guideDigest(Issue{Number: 4, Title: "T", Body: "Why"}, Repository{"o", "r"}, patches)
+	if len(refs) != 3 || refs["h3"] != (hunkRef{"b.go", 0}) || !strings.Contains(digest, "### h2 @@ -9") || !strings.Contains(digest, "left out: go.sum") {
+		t.Fatalf("refs = %v\n%s", refs, digest)
+	}
+	g, err := decodeClaudeGuide([]byte(`{"is_error":false,"structured_output":{"title":"T","summary":"S","chapters":[
+		{"title":"Core","stops":[{"title":"One","summary":"s","importance":"critical","hunks":["h3","h1","h9"]}]},
+		{"title":"Empty","stops":[{"title":"None","summary":"s","importance":"normal","hunks":["h9"]}]}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.resolve(refs, patches)
+	if len(g.Chapters) != 1 || len(g.stops()) != 1 || len(g.stops()[0].refs) != 2 || g.stops()[0].refs[0] != (hunkRef{"b.go", 0}) {
+		t.Errorf("chapters = %+v", g.Chapters)
+	}
+	if len(g.others) != 2 || g.others[0] != (hunkRef{"a.go", 1}) || g.others[1] != (hunkRef{"go.sum", 0}) {
+		t.Errorf("others = %+v", g.others)
+	}
+}

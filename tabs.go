@@ -34,8 +34,10 @@ type Workspace struct {
 	// density and diffLayout are the general settings, the same in every tab;
 	// saved is what was last kept of them.
 	density, diffLayout int
-	saved               [2]int
-	prefSaves           orderedSave
+	// whitespace is 1 while diffs hide changes of whitespace alone.
+	whitespace int
+	saved      [3]int
+	prefSaves  orderedSave
 
 	// favorites are the starred repositories, shared by every tab.
 	favorites     []Repository
@@ -61,6 +63,10 @@ type Workspace struct {
 	// avatars are the people's pictures, by address, nil until loaded or
 	// when they could not be.
 	avatars map[string]*ui.Bitmap
+
+	inbox inboxState
+	// guides are the pull requests' guides, by repository, number and head.
+	guides map[string]*guideJob
 }
 
 func newWorkspace() *Workspace {
@@ -70,7 +76,7 @@ func newWorkspace() *Workspace {
 		drafts:  map[string]map[int]string{},
 		keys:    newKeymap(),
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
-		avatars: map[string]*ui.Bitmap{},
+		avatars: map[string]*ui.Bitmap{}, guides: map[string]*guideJob{},
 	}
 }
 

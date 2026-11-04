@@ -63,7 +63,7 @@ const pullRequestBodyQuery = `query PullRequestBody($owner: String!, $name: Stri
   }
 }`
 
-const reviewCommentFields = `id body createdAt path line originalLine url ` + authorFields + ` ` + reactionGroupFields
+const reviewCommentFields = `id body createdAt path line originalLine outdated diffHunk url ` + authorFields + ` ` + reactionGroupFields
 
 const pullRequestCommentsQuery = `query PullRequestComments($owner: String!, $name: String!, $number: Int!, $cursor: String, $reviewCursor: String, $first: Int!, $loadComments: Boolean!, $loadReviews: Boolean!) {
   repository(owner: $owner, name: $name) {
@@ -120,7 +120,11 @@ type Comment struct {
 	State        string
 	Path         string
 	Line         int
-	URL          string
+	// Outdated marks an inline comment on lines the pull request no longer
+	// has; OldSide one on a deleted line, whose Line is the old file's.
+	Outdated bool `json:",omitempty"`
+	OldSide  bool `json:",omitempty"`
+	URL      string
 	// Posted is the detail generation when this app added the comment; 0 if fetched.
 	Posted    int
 	Reactions []ReactionGroup
@@ -267,6 +271,8 @@ type gqlComment struct {
 	Path           string             `json:"path"`
 	Line           int                `json:"line"`
 	OriginalLine   int                `json:"originalLine"`
+	Outdated       bool               `json:"outdated"`
+	DiffHunk       string             `json:"diffHunk"`
 	URL            string             `json:"url"`
 	Author         *gqlLogin          `json:"author"`
 	ReactionGroups []gqlReactionGroup `json:"reactionGroups"`
@@ -309,7 +315,7 @@ func decodeComments(nodes []gqlComment, kind CommentKind) ([]Comment, error) {
 			line = n.OriginalLine
 		}
 		out = append(out, Comment{ID: n.ID, Body: n.Body, CreatedAt: n.CreatedAt, Author: login(n.Author), AuthorAvatar: avatarURL(n.Author), AuthorBot: isBot(n.Author), Kind: kind,
-			Path: n.Path, Line: line, URL: n.URL, Reactions: decodeReactionGroups(n.ReactionGroups)})
+			Path: n.Path, Line: line, Outdated: n.Outdated || n.Line <= 0, OldSide: endsOnDeletion(n.DiffHunk), URL: n.URL, Reactions: decodeReactionGroups(n.ReactionGroups)})
 	}
 	return out, nil
 }
@@ -598,4 +604,12 @@ func fetchCommentPages(r DetailRequest, emit func(DetailResult)) {
 		}
 		cursor = page.Cursor
 	}
+}
+
+// endsOnDeletion tells whether the hunk GitHub quotes above an inline
+// comment ends on a deleted line, which the comment is then on.
+func endsOnDeletion(hunk string) bool {
+	hunk = strings.TrimRight(hunk, "\n")
+	last := hunk[strings.LastIndexByte(hunk, '\n')+1:]
+	return strings.HasPrefix(last, "-")
 }

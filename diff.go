@@ -33,6 +33,15 @@ type diffFile struct {
 	// startsFolded: binary, generated or very large.
 	startsFolded bool
 	generated    bool
+	// view tells the file's diff from a guide's view of one of its hunks.
+	view string
+	// width is the viewer's, a side's in a split view, last frame.
+	width float32
+	// spaceOnly: every change was of whitespace, which is hidden.
+	spaceOnly bool
+	// rawAdded and rawGone count the lines GitHub's patch changes, whatever
+	// whitespace hides, to tell a file changed since it was viewed.
+	rawAdded, rawGone int
 }
 
 // diffLayout is what the diff's views derive from its files, kept until a
@@ -53,7 +62,19 @@ type diffRow struct {
 }
 
 func newDiffFile(p editor.FilePatch) *diffFile {
+	return newShownDiffFile(p, false)
+}
+
+// newShownDiffFile is the file of raw, shown without its changes of
+// whitespace alone when hideSpace.
+func newShownDiffFile(raw editor.FilePatch, hideSpace bool) *diffFile {
+	p := raw
+	if hideSpace {
+		p = withoutWhitespace(raw)
+	}
 	f := &diffFile{name: p.NewName, patch: p, status: "modified"}
+	f.rawAdded, f.rawGone = countLines(raw)
+	f.spaceOnly = hideSpace && len(p.Hunks) == 0 && len(raw.Hunks) > 0
 	switch {
 	case p.OldName == "":
 		f.status = "added"
@@ -62,19 +83,24 @@ func newDiffFile(p editor.FilePatch) *diffFile {
 	case p.OldName != p.NewName:
 		f.status = "renamed"
 	}
+	f.added, f.gone = countLines(p)
+	f.generated = generated(f.name)
+	f.startsFolded = f.binary() || f.spaceOnly || f.generated || f.added+f.gone > foldedLines
+	return f
+}
+
+func countLines(p editor.FilePatch) (added, gone int) {
 	for _, h := range p.Hunks {
 		for _, line := range h.Lines {
 			switch {
 			case strings.HasPrefix(line, "+"):
-				f.added++
+				added++
 			case strings.HasPrefix(line, "-"):
-				f.gone++
+				gone++
 			}
 		}
 	}
-	f.generated = generated(f.name)
-	f.startsFolded = f.binary() || f.generated || f.added+f.gone > foldedLines
-	return f
+	return added, gone
 }
 
 var generatedNames = map[string]bool{
@@ -97,7 +123,7 @@ func generated(name string) bool {
 	return false
 }
 
-func (f *diffFile) binary() bool { return f.patch.Binary || len(f.patch.Hunks) == 0 }
+func (f *diffFile) binary() bool { return f.patch.Binary || len(f.patch.Hunks) == 0 && !f.spaceOnly }
 
 func (a *App) diffKey(name string) string {
 	return a.repo.lower() + "#" + strconv.Itoa(a.activeIssue) + "|" + name
@@ -200,7 +226,8 @@ func (a *App) startDiffFetch() {
 		return
 	}
 	if a.diffFor != a.activeIssue {
-		a.diffFiles, a.diffLoaded, a.diffFocus, a.diffFilter = nil, false, "", ""
+		a.diffFiles, a.diffPatches, a.diffLoaded, a.diffFocus, a.diffFilter = nil, nil, false, "", ""
+		a.lineDraft, a.guideStop, a.guideFiles = nil, 0, nil
 		a.diffList, a.diffFileList = ui.ListState{}, ui.ListState{}
 		clear(a.diffClosedDirs)
 		a.diffChanged()
@@ -237,15 +264,19 @@ func (a *App) setDiffFiles(patches []editor.FilePatch) {
 	for _, f := range a.diffFiles {
 		previous[f.name] = f
 	}
+	a.diffPatches, a.diffHidesSpace = patches, a.ws.whitespace == 1
+	a.guideFiles = nil
 	a.diffFiles = make([]*diffFile, 0, len(patches))
 	defer a.diffChanged()
 	for _, p := range patches {
-		f := newDiffFile(p)
-		f.key = a.diffKey(f.name)
+		f := newShownDiffFile(p, a.diffHidesSpace)
+		f.key, f.view = a.diffKey(f.name), f.name
+		old := previous[f.name]
 		// A file whose change is the same keeps its viewer, and where it was.
-		if old := previous[f.name]; old != nil && old.added == f.added && old.gone == f.gone && old.state != nil {
+		if old != nil && old.added == f.added && old.gone == f.gone && old.spaceOnly == f.spaceOnly && old.state != nil {
 			f.state = old.state
-		} else if old != nil && a.viewed(f) {
+		}
+		if old != nil && (old.rawAdded != f.rawAdded || old.rawGone != f.rawGone) && a.viewed(f) {
 			// It changed since it was viewed: it opens again.
 			a.setViewed(f, false)
 		}
@@ -296,6 +327,13 @@ func lineCounts(c *ui.Context, added, gone int, size float32) {
 // ---- The diff's main area ----
 
 func (a *App) diffView(c *ui.Context, pal *palette) {
+	if a.diffLoaded && a.diffHidesSpace != (a.ws.whitespace == 1) {
+		a.setDiffFiles(a.diffPatches)
+	}
+	if a.guideShown && a.diffLoaded && len(a.diffFiles) > 0 {
+		ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(pal.diffBg).Children(func() { a.guideView(c, pal) })
+		return
+	}
 	ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(pal.diffBg).Children(func() {
 		if a.diffError != "" {
 			ui.Column(c).Padding(12, 14, 0).Children(func() { notice(c, "Diff could not be loaded: "+a.diffError) })
@@ -442,6 +480,8 @@ func (a *App) fileHeader(c *ui.Context, pal *palette, f *diffFile, folding func(
 		letter, color := statusLetter(f.status)
 		ui.Text(c, letter).Font(codeFont).FontSize(11).FontWeight(700).TextColor(color).Shrink(0).Tooltip(f.status)
 		switch {
+		case f.spaceOnly:
+			pill(c, "Whitespace", pal.chip, pal.textMuted)
 		case f.binary():
 			pill(c, "Binary", pal.chip, pal.textMuted)
 		case f.generated:
@@ -487,6 +527,10 @@ func (a *App) viewedButton(c *ui.Context, pal *palette, f *diffFile, viewed bool
 func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
 	ui.Column(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).BorderWidth(0, 1, 1, 1).BorderColor(pal.divider).Radius(0, 0, cardRadius, cardRadius).Background(pal.card).Clip().Children(func() {
+			if f.spaceOnly {
+				ui.Text(c, "Only whitespace changed in this file.").FontSize(13).TextColor(pal.textMuted).Padding(14)
+				return
+			}
 			if f.binary() {
 				ui.Text(c, "No text changes to show for this file.").FontSize(13).TextColor(pal.textMuted).Padding(14)
 				return
@@ -502,7 +546,11 @@ func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
 			if a.ws.diffLayout == 1 {
 				d.Layout = editor.DiffSplit
 			}
-			editor.DiffView(c.Key("diff"), d).FillWidth()
+			d.OnGutterButton = func(r editor.DiffLineRange) { a.openLineDraft(f, r) }
+			d.Annotations = a.lineAnnotations(c, f, f.width)
+			d.RenderAnnotation = func(c *ui.Context, an editor.DiffAnnotation) { a.lineAnnotation(c, f, an) }
+			view := editor.DiffView(c.Key("diff"), d).FillWidth()
+			f.width = view.Bounds().W / float32(either(d.Layout == editor.DiffSplit, 2, 1))
 		})
 	})
 }
@@ -584,6 +632,13 @@ func (a *App) buildDiffTree() []treeNode {
 }
 
 func (a *App) diffSidebar(c *ui.Context, pal *palette) {
+	if a.diffLoaded && len(a.diffFiles) > 0 {
+		a.diffModeTabs(c)
+	}
+	if a.guideShown && a.diffLoaded && len(a.diffFiles) > 0 {
+		a.guideSidebar(c, pal)
+		return
+	}
 	ui.Column(c).Padding(0, 10, 6).Gap(8).Children(func() {
 		ui.SearchField(c.Key("diff_filter"), &a.diffFilter).Placeholder("Filter files").Label("Filter files").Bind(&a.diffFilterHandle)
 	})

@@ -207,6 +207,11 @@ func (a *App) applyComment(kind ItemKind, number int, body string, comment Comme
 	if a.drafts()[number] == body {
 		delete(a.drafts(), number)
 	}
+	a.landComment(kind, number, comment)
+}
+
+// landComment adds a comment GitHub has taken to every copy of its item.
+func (a *App) landComment(kind ItemKind, number int, comment Comment) {
 	// Reads that began before now may not include the comment yet.
 	comment.Posted = a.reads.detail.generation
 	if cached, ok := a.detailCache[number]; ok && cached.Detail.Issue.Kind == kind {

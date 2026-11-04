@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -141,7 +142,44 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 	})
 }
 
+// navRow is a row of the sidebar's navigation, lit while chosen.
+func navRow(c *ui.Context, pal *palette, key, label, tip string, svg *ui.SVG, selected bool, count string, onClick func()) {
+	row := ui.ButtonBase(c.Key(key)).Justify(ui.Start).Height(34).Padding(0, 10, 0, rowInset).Gap(10).Radius(8).AlignItems(ui.Center).
+		Label(label).Tooltip(tip)
+	// Every row has room for the chosen row's edge, so choosing one
+	// moves nothing.
+	row.Border(1, ui.Transparent)
+	bg := ui.Transparent
+	switch {
+	case selected:
+		bg = pal.rowSelected
+		chosen(row, pal)
+	case row.Hovered():
+		bg = pal.rowHover
+	}
+	row.Background(row.AnimateColor("bg", bg, quick))
+	row.OnClick(onClick)
+	row.Children(func() {
+		ui.Icon(c, svg).Size(15, 15).TextColor(either(selected, pal.text, pal.textMuted)).Shrink(0)
+		name := ui.Text(c, label).FontSize(13.5).TextColor(pal.text).SingleLine().Grow(1).MinWidth(0)
+		if selected {
+			name.FontWeight(600)
+		}
+		if count != "" {
+			ui.Text(c, count).FontSize(12.5).TextColor(pal.textFaint).FontFeatures("tnum")
+		}
+	})
+}
+
 func (a *App) navigation(c *ui.Context, pal *palette) {
+	count := ""
+	if a.ws.inbox.loaded {
+		if n := a.ws.inboxCount(inboxReviews); n > 0 {
+			count = strconv.Itoa(n)
+		}
+	}
+	navRow(c, pal, "inbox", "Inbox", "Reviews, assignments and mentions across your repositories"+a.hint("inbox"), iconInbox,
+		a.inboxShown, count, a.showInbox)
 	for _, item := range []struct {
 		kind  ItemKind
 		icon  *ui.SVG
@@ -149,37 +187,13 @@ func (a *App) navigation(c *ui.Context, pal *palette) {
 		key   string
 	}{{KindPRs, iconPROpen, "Pull requests", "prs"}, {KindIssues, iconIssueOpen, "Issues", "issues"}} {
 		kind := item.kind
-		selected := a.kind == kind
-		row := ui.ButtonBase(c.Key(kind.key())).Justify(ui.Start).Height(34).Padding(0, 10, 0, rowInset).Gap(10).Radius(8).AlignItems(ui.Center).
-			Label(item.label).Tooltip(item.label + a.hint(item.key))
-		// Every row has room for the chosen row's edge, so choosing one
-		// moves nothing.
-		row.Border(1, ui.Transparent)
-		bg := ui.Transparent
-		switch {
-		case selected:
-			bg = pal.rowSelected
-			chosen(row, pal)
-		case row.Hovered():
-			bg = pal.rowHover
+		count := ""
+		if n, ok := a.openCounts[kind]; ok {
+			count = formatCount(n)
 		}
-		row.Background(row.AnimateColor("bg", bg, quick))
 		// Choosing the kind already shown goes back to its list.
-		row.OnClick(func() { a.selectKind(kind) })
-		row.Children(func() {
-			color := pal.textMuted
-			if selected {
-				color = pal.text
-			}
-			ui.Icon(c, item.icon).Size(15, 15).TextColor(color).Shrink(0)
-			name := ui.Text(c, item.label).FontSize(13.5).TextColor(pal.text).SingleLine().Grow(1).MinWidth(0)
-			if selected {
-				name.FontWeight(600)
-			}
-			if n, ok := a.openCounts[kind]; ok {
-				ui.Text(c, formatCount(n)).FontSize(12.5).TextColor(pal.textFaint).FontFeatures("tnum").Tooltip(formatCount(n) + " open")
-			}
-		})
+		navRow(c, pal, kind.key(), item.label, item.label+a.hint(item.key), item.icon, a.kind == kind && !a.inboxShown, count,
+			func() { a.selectKind(kind) })
 	}
 }
 

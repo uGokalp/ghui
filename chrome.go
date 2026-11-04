@@ -24,6 +24,8 @@ func (a *App) screen() string {
 		return fmt.Sprintf("diff_%d", a.activeIssue)
 	case a.activeIssue > 0:
 		return fmt.Sprintf("detail_%s_%d", a.kind.key(), a.activeIssue)
+	case a.inboxShown:
+		return "inbox"
 	}
 	return "list_" + a.kind.key()
 }
@@ -55,6 +57,8 @@ func (a *App) view(c *ui.Context) {
 						a.diffView(c, pal)
 					case a.activeIssue > 0:
 						a.detailView(c)
+					case a.inboxShown:
+						a.inboxView(c, pal)
 					default:
 						a.listView(c, pal)
 					}
@@ -71,7 +75,7 @@ func (a *App) view(c *ui.Context) {
 // shortcuts leave to it.
 func (a *App) typing(c *ui.Context) bool {
 	return a.pal.open || a.openPRVisible || a.ws.settings.open ||
-		a.searchHandle.Focused(c) || a.diffFilterHandle.Focused(c) || a.commentHandle.Focused(c)
+		a.searchHandle.Focused(c) || a.diffFilterHandle.Focused(c) || a.commentHandle.Focused(c) || a.lineDraftHandle.Focused(c)
 }
 
 // iconButton is a quiet square button with an icon, as in a toolbar.
@@ -197,6 +201,10 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 			iconButton(c, iconBack, "Back to "+a.kind.Label()+a.hint("back")).OnClick(a.closeIssue)
 		}
 		switch {
+		case a.activeIssue == 0 && a.inboxShown:
+			loading, tip = a.ws.inbox.loading, "Refresh the inbox"+refresh
+			ui.Text(c, "Inbox").FontSize(14).FontWeight(650).SingleLine().Shrink(0)
+			ui.Text(c, "across your repositories").FontSize(12.5).TextColor(pal.textMuted).SingleLine().Shrink(1).MinWidth(0)
 		case a.activeIssue == 0:
 			title := "Issues"
 			if a.kind == KindPRs {
@@ -222,11 +230,11 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 		if a.activeIssue > 0 && a.kind == KindPRs {
 			a.detailTabs(c)
 		}
-		if a.activeIssue == 0 {
+		if a.activeIssue == 0 && !a.inboxShown {
 			a.densityControl(c, "density")
 		}
 		if a.activeIssue > 0 {
-			ui.Row(c).Width(110).Shrink(0).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Width(146).Shrink(0).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				if a.diffVisible {
 					a.diffControls(c)
 					return
@@ -262,7 +270,22 @@ func (a *App) diffControls(c *ui.Context) {
 	}
 	fold := iconButton(c, svg, tip)
 	fold.Disabled(!a.diffLoaded || len(a.diffFiles) == 0).OnClick(func() { a.setAllFolded(anyOpen) })
+	hiding := a.ws.whitespace == 1
+	space := iconButton(c, iconWhitespace, either(hiding, "Show whitespace changes", "Hide whitespace changes")+a.hint("files.whitespace"))
+	if hiding {
+		space.Background(c.Theme().Accent.Alpha(0.14)).TextColor(c.Theme().Accent)
+	}
+	space.OnClick(a.toggleWhitespace)
 	a.layoutControl(c, "layout")
+}
+
+func (a *App) toggleWhitespace() { a.ws.whitespace = 1 - a.ws.whitespace }
+
+func (a *App) whitespaceControl(c *ui.Context, group string) {
+	hide := a.ws.whitespace == 1
+	if ui.Switch(c.Key(group), &hide).Label("Hide whitespace changes").Changed() {
+		a.ws.whitespace = b2i(hide)
+	}
 }
 
 // stateTabs choose open or closed items, with their counts.
