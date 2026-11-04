@@ -265,3 +265,30 @@ func TestPreferencesFollowEveryTab(t *testing.T) {
 		t.Errorf("saved density = %d", restored.density)
 	}
 }
+
+func TestBackToFilesShowsThemAtOnce(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`,
+		"pr diff": "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-x\n+y\n"}}
+	f.install(t)
+	a, q := testApp(t, KindPRs)
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	a.openReference(7, KindPRs)
+	tt.Frame()
+	a.showDiff()
+	a.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	tt.Frame()
+	if !a.diffLoaded || len(a.diffFiles) != 1 {
+		t.Fatalf("diff of #7: loaded %v, %d files", a.diffLoaded, len(a.diffFiles))
+	}
+	a.openReference(9, KindPRs)
+	tt.Frame()
+	a.goBack()
+	tt.Frame()
+	if a.activeIssue != 7 || !a.diffVisible || !a.diffLoaded || len(a.diffFiles) != 1 {
+		t.Errorf("back to #7's files before any reply: open %d, files %v, loaded %v, %d files", a.activeIssue, a.diffVisible, a.diffLoaded, len(a.diffFiles))
+	}
+}

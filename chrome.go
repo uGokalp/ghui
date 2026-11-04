@@ -53,7 +53,13 @@ func (a *App) view(c *ui.Context) {
 			card := paned(ui.Column(c).Grow(1).MinHeight(0).Radius(cardRadius).Background(pal.card), pal).Clip()
 			card.Children(func() {
 				a.toolbar(c, pal)
-				ui.Column(c.Key(a.screen())).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Transition(viewEnter).Children(func() {
+				enter := viewEnter
+				if a.navigated != 0 {
+					// Back slides the page in from the left, forward from the right.
+					enter = ui.ElementTransition{Duration: 180 * time.Millisecond, Enter: &ui.Motion{X: float32(a.navigated) * 36}}
+					a.navigated = 0
+				}
+				ui.Column(c.Key(a.screen())).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Transition(enter).Children(func() {
 					switch {
 					case a.activeIssue > 0 && a.diffVisible:
 						a.diffView(c, pal)
@@ -65,6 +71,7 @@ func (a *App) view(c *ui.Context) {
 						a.listView(c, pal)
 					}
 				})
+				a.swipeArrow(c, pal)
 			})
 		})
 	})

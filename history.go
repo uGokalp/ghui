@@ -71,6 +71,7 @@ func (a *App) canGoForward() bool { return len(a.forwardPages) > 0 }
 
 func (a *App) goBack() {
 	if n := len(a.backPages); n > 0 {
+		a.navigated = -1
 		p := a.backPages[n-1]
 		a.backPages = a.backPages[:n-1]
 		a.forwardPages = append(a.forwardPages, a.page())
@@ -80,6 +81,7 @@ func (a *App) goBack() {
 
 func (a *App) goForward() {
 	if n := len(a.forwardPages); n > 0 {
+		a.navigated = 1
 		p := a.forwardPages[n-1]
 		a.forwardPages = a.forwardPages[:n-1]
 		a.backPages = append(a.backPages, a.page())
@@ -113,6 +115,11 @@ func (a *App) goTo(p page) {
 		if p.inbox {
 			a.showInbox()
 		}
+		// The files need not wait for the conversation to load.
+		if p.files && a.activeIssue == p.number {
+			a.pendingURLDiff = false
+			a.showDiff()
+		}
 	}
 }
 
@@ -123,11 +130,15 @@ type swipe struct {
 	dx, dy float32
 	last   time.Time
 	done   bool
+	// sideways is set once the gesture has gone a little way mostly
+	// sideways, vertical once it has not: a scroll never turns into a
+	// swipe, nor a swipe into a scroll.
+	sideways, vertical bool
 }
 
 const (
-	swipeDistance = 120
-	swipeGap      = 250 * time.Millisecond
+	swipeDistance = 80
+	swipeGap      = 200 * time.Millisecond
 )
 
 func (a *App) swipeInput(ev ui.InputEvent) bool {
@@ -145,7 +156,16 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 	}
 	s.dx += ev.DX
 	s.dy += ev.DY
-	if abs32(s.dx) < swipeDistance || abs32(s.dx) < 3*abs32(s.dy) || a.typingNow {
+	if !s.sideways && !s.vertical && abs32(s.dx)+abs32(s.dy) > 8 {
+		s.sideways = abs32(s.dx) > 2*abs32(s.dy)
+		s.vertical = !s.sideways
+	}
+	if !s.sideways || a.typingNow {
+		return false
+	}
+	if abs32(s.dx) < swipeDistance {
+		// The arrow follows the fingers.
+		a.post(func() {})
 		return false
 	}
 	s.done = true
@@ -164,11 +184,46 @@ func (a *App) historyBack() {
 	switch {
 	case a.canGoBack():
 		a.goBack()
-	case a.diffVisible && a.activeIssue > 0:
-		a.closeDiff()
 	case a.activeIssue > 0:
-		a.closeIssue()
+		a.navigated = -1
+		a.up()
 	}
+}
+
+// swipeProgress is how far the swipe under way has gone, -1 to 1, toward
+// back (negative) or forward, while there is a page that way.
+func (a *App) swipeProgress(now time.Time) float32 {
+	s := &a.swiping
+	if s.done || !s.sideways || now.Sub(s.last) > swipeGap {
+		return 0
+	}
+	p := max(min(s.dx/swipeDistance, 1), -1)
+	if p < 0 && !a.canGoBack() && a.activeIssue == 0 || p > 0 && !a.canGoForward() {
+		return 0
+	}
+	return p
+}
+
+// swipeArrow is the arrow at the card's edge that follows a swipe, as
+// Safari's does, and goes as the swipe ends.
+func (a *App) swipeArrow(c *ui.Context, pal *palette) {
+	p := a.swipeProgress(c.Now())
+	if p == 0 {
+		return
+	}
+	c.After(swipeGap)
+	back := p < 0
+	size := 22 + 14*abs32(p)
+	arrow := ui.Box(c.Key("swipe_arrow")).Absolute().Size(size, size).Radius(size / 2).Center().
+		Background(either(abs32(p) >= 1, c.Theme().Accent, pal.text.Alpha(0.16))).Opacity(0.35 + 0.65*abs32(p))
+	if back {
+		arrow.Left(12 + 24*abs32(p))
+	} else {
+		arrow.Right(12 + 24*abs32(p))
+	}
+	arrow.TopPercent(50).Children(func() {
+		ui.Icon(c, either(back, iconBack, iconForward)).Size(size*0.5, size*0.5).TextColor(either(abs32(p) >= 1, ui.Hex("#ffffff"), pal.text))
+	})
 }
 
 func abs32(v float32) float32 { return max(v, -v) }

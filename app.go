@@ -154,6 +154,13 @@ type App struct {
 	travelTo                *page
 	swiping                 swipe
 	typingNow               bool
+	// navigated is -1 or 1 as back or forward changes the page, which
+	// slides in from that side.
+	navigated int
+	// recentDiffs are the diffs of pull requests shown last, and
+	// detailScrolls where items were scrolled, for back and forward.
+	recentDiffs   map[int]recentDiff
+	detailScrolls map[int]ui.ListState
 	// commentKind and commentBody describe the comment being posted.
 	commentKind ItemKind
 	commentBody string
@@ -587,6 +594,7 @@ func (a *App) openIssue(number int) {
 	}
 	a.closeDiff()
 	a.stopDetail()
+	a.keepDetailScroll()
 	a.activeIssue = number
 	a.checksExpanded = false
 	a.detailLoaded, a.detailCommentsLoaded = false, false
@@ -604,13 +612,29 @@ func (a *App) openIssue(number int) {
 		a.detailCommentsLoaded = cached.CommentsLoaded
 	}
 	a.detailList = ui.ListState{}
+	if s, ok := a.detailScrolls[number]; ok && a.travelTo != nil {
+		a.detailList = s
+	}
 	a.startDetailFetch(false)
+}
+
+// keepDetailScroll keeps where the item shown is scrolled, for going back
+// to it.
+func (a *App) keepDetailScroll() {
+	if a.activeIssue <= 0 {
+		return
+	}
+	if a.detailScrolls == nil || len(a.detailScrolls) >= maxHistory {
+		a.detailScrolls = map[int]ui.ListState{}
+	}
+	a.detailScrolls[a.activeIssue] = a.detailList
 }
 
 func (a *App) closeIssue() {
 	a.pendingURLDiff = false
 	a.closeDiff()
 	a.stopDetail()
+	a.keepDetailScroll()
 	a.activeIssue = 0
 }
 
@@ -810,6 +834,8 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.closeIssue()
 	a.dropDiff()
 	a.reads.cancel()
+	clear(a.recentDiffs)
+	clear(a.detailScrolls)
 	a.repo = repo
 	a.loadedState = ""
 	clear(a.listCache)

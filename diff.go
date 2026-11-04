@@ -218,7 +218,36 @@ func (a *App) showDiff() {
 		a.diffVisible = true
 		return
 	}
+	if d, ok := a.recentDiffs[a.activeIssue]; ok && a.kind == KindPRs {
+		// Shown at once as it was, and brought up to date behind.
+		a.startDiffFetch()
+		a.setDiffFiles(d.patches)
+		a.diffLoaded = true
+		if a.travelTo != nil {
+			a.diffList = d.list
+		}
+		return
+	}
 	a.startDiffFetch()
+}
+
+// recentDiff is a pull request's diff kept as another opens, so that going
+// back to its files shows them at once.
+type recentDiff struct {
+	patches []editor.FilePatch
+	list    ui.ListState
+}
+
+const maxRecentDiffs = 6
+
+func (a *App) keepDiff() {
+	if !a.diffLoaded || a.diffFor <= 0 || len(a.diffPatches) == 0 {
+		return
+	}
+	if a.recentDiffs == nil || len(a.recentDiffs) >= maxRecentDiffs {
+		a.recentDiffs = map[int]recentDiff{}
+	}
+	a.recentDiffs[a.diffFor] = recentDiff{a.diffPatches, a.diffList}
 }
 
 func (a *App) startDiffFetch() {
@@ -255,6 +284,7 @@ func (a *App) startDiffFetch() {
 			}
 			a.setDiffFiles(files)
 			a.diffLoaded = true
+			delete(a.recentDiffs, number)
 		})
 	})
 }
@@ -300,6 +330,7 @@ func (a *App) closeDiff() {
 
 // dropDiff forgets the diff, as another pull request opens.
 func (a *App) dropDiff() {
+	a.keepDiff()
 	a.reads.diff.cancel()
 	a.diffVisible, a.diffLoading, a.diffFor = false, false, 0
 }
