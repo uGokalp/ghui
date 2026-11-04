@@ -591,16 +591,24 @@ func (s *surface) send(ev platform.SurfaceEvent) bool {
 	return s.w.h.SurfaceEvent(ev)
 }
 
+const (
+	nsEventPhaseBegan     = 1
+	nsEventPhaseEnded     = 8
+	nsEventPhaseCancelled = 16
+)
+
 func scrollWheel(s *surface, ev id) {
 	x, y := s.location(ev)
 	dx, dy := msgFloat(ev, sel("scrollingDeltaX")), msgFloat(ev, sel("scrollingDeltaY"))
 	precise := sendBool(ev, "hasPreciseScrollingDeltas")
 	momentum := sendInt(ev, "momentumPhase") != 0
+	phase := sendInt(ev, "phase")
 	if !precise {
 		// A mouse wheel scrolls by lines: 40 DIPs, as in browsers.
 		dx, dy = dx*40, dy*40
 	}
-	s.send(platform.SurfaceEvent{Kind: platform.PointerScroll, X: x, Y: y, DX: -dx, DY: -dy, Precise: precise, Momentum: momentum, Mods: eventMods(ev)})
+	s.send(platform.SurfaceEvent{Kind: platform.PointerScroll, X: x, Y: y, DX: -dx, DY: -dy, Precise: precise, Momentum: momentum,
+		Began: phase == nsEventPhaseBegan, Ended: phase == nsEventPhaseEnded || phase == nsEventPhaseCancelled, Mods: eventMods(ev)})
 }
 
 func eventMods(ev id) platform.Modifiers {

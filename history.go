@@ -125,20 +125,38 @@ func (a *App) goTo(p page) {
 
 // swipe is two fingers swept sideways across a trackpad, which macOS sends
 // as scrolling: a sweep that nothing under the pointer scrolls with, as
-// code at its left edge, goes back or forward once.
+// code at its left edge, goes back or forward once. Where the trackpad
+// says when the fingers leave it (phases), the page follows them and goes
+// as they leave, far or fast enough, as Safari's does; elsewhere it goes
+// once they have come far enough.
 type swipe struct {
 	dx, dy float32
-	last   time.Time
-	done   bool
+	// speed is how fast the fingers were moving sideways, in DIPs a
+	// millisecond, smoothed over the last moves.
+	speed float32
+	last  time.Time
+	done  bool
 	// sideways is set once the gesture has gone a little way mostly
 	// sideways, vertical once it has not: a scroll never turns into a
 	// swipe, nor a swipe into a scroll.
 	sideways, vertical bool
+	phases             bool
+	// released is when the fingers left a swipe that went nowhere, and
+	// springFrom how far it had come, as the page springs back.
+	released   time.Time
+	springFrom float32
 }
 
 const (
 	swipeDistance = 80
 	swipeGap      = 200 * time.Millisecond
+	// A flick of swipeFlickDistance at swipeFlickSpeed DIPs a millisecond
+	// goes too.
+	swipeFlickDistance = 24
+	swipeFlickSpeed    = 0.6
+	swipeSpring        = 160 * time.Millisecond
+	// swipeShift is how far the page moves with the fingers.
+	swipeShift = 48
 )
 
 func (a *App) swipeInput(ev ui.InputEvent) bool {
@@ -146,16 +164,26 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 		return false
 	}
 	s := &a.swiping
-	if ev.Time.Sub(s.last) > swipeGap {
-		*s = swipe{}
+	s.phases = s.phases || ev.Began || ev.Ended
+	if ev.Began || !s.phases && ev.Time.Sub(s.last) > swipeGap {
+		*s = swipe{phases: s.phases, released: s.released, springFrom: s.springFrom}
 	}
+	dt := ev.Time.Sub(s.last)
 	s.last = ev.Time
 	// What follows the fingers' leaving glides on, and starts nothing.
 	if ev.Momentum || s.done {
 		return false
 	}
+	if ev.Ended {
+		a.swipeEnd()
+		return false
+	}
 	s.dx += ev.DX
 	s.dy += ev.DY
+	if dt > 0 && dt < swipeGap {
+		ms := max(float32(dt.Microseconds())/1000, 4)
+		s.speed = 0.5*s.speed + 0.5*ev.DX/ms
+	}
 	if !s.sideways && !s.vertical && abs32(s.dx)+abs32(s.dy) > 8 {
 		s.sideways = abs32(s.dx) > 2*abs32(s.dy)
 		s.vertical = !s.sideways
@@ -163,19 +191,42 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 	if !s.sideways || a.typingNow {
 		return false
 	}
-	if abs32(s.dx) < swipeDistance {
-		// The arrow follows the fingers.
+	if s.phases || abs32(s.dx) < swipeDistance {
+		// The page and the arrow follow the fingers.
 		a.post(func() {})
 		return false
 	}
 	s.done = true
-	// Fingers sweeping right move the view left, as back does in Safari.
-	if s.dx < 0 {
+	a.swipeGo(s.dx < 0)
+	return false
+}
+
+// swipeEnd goes back or forward as the fingers leave a swipe that came
+// far enough, or was flicked, and springs the page back otherwise.
+func (a *App) swipeEnd() {
+	s := &a.swiping
+	p := a.swipeProgress(s.last)
+	s.done = true
+	if p == 0 {
+		return
+	}
+	flick := abs32(s.dx) >= swipeFlickDistance && abs32(s.speed) >= swipeFlickSpeed && (s.speed < 0) == (s.dx < 0)
+	if abs32(s.dx) >= swipeDistance || flick {
+		a.swipeGo(s.dx < 0)
+		return
+	}
+	s.released, s.springFrom = s.last, p
+	a.post(func() {})
+}
+
+// swipeGo goes back as fingers sweeping right move the view left, as
+// Safari does, or forward.
+func (a *App) swipeGo(back bool) {
+	if back {
 		a.historyBack()
 	} else {
 		a.goForward()
 	}
-	return false
 }
 
 // historyBack goes back a page, or up from an item when the tab has no
@@ -194,7 +245,7 @@ func (a *App) historyBack() {
 // back (negative) or forward, while there is a page that way.
 func (a *App) swipeProgress(now time.Time) float32 {
 	s := &a.swiping
-	if s.done || !s.sideways || now.Sub(s.last) > swipeGap {
+	if s.done || !s.sideways || !s.phases && now.Sub(s.last) > swipeGap {
 		return 0
 	}
 	p := max(min(s.dx/swipeDistance, 1), -1)
@@ -204,14 +255,34 @@ func (a *App) swipeProgress(now time.Time) float32 {
 	return p
 }
 
+// swipeShown is the swipe's progress as the page shows it: under way, or
+// springing back from where the fingers left it short.
+func (a *App) swipeShown(c *ui.Context) float32 {
+	if p := a.swipeProgress(c.Now()); p != 0 {
+		return p
+	}
+	s := &a.swiping
+	if s.springFrom == 0 {
+		return 0
+	}
+	t := float32(c.Now().Sub(s.released)) / float32(swipeSpring)
+	if t >= 1 {
+		s.springFrom = 0
+		return 0
+	}
+	c.After(time.Second / 120)
+	return s.springFrom * (1 - t) * (1 - t)
+}
+
 // swipeArrow is the arrow at the card's edge that follows a swipe, as
 // Safari's does, and goes as the swipe ends.
-func (a *App) swipeArrow(c *ui.Context, pal *palette) {
-	p := a.swipeProgress(c.Now())
+func (a *App) swipeArrow(c *ui.Context, pal *palette, p float32) {
 	if p == 0 {
 		return
 	}
-	c.After(swipeGap)
+	if !a.swiping.phases {
+		c.After(swipeGap)
+	}
 	back := p < 0
 	size := 22 + 14*abs32(p)
 	arrow := ui.Box(c.Key("swipe_arrow")).Absolute().Size(size, size).Radius(size / 2).Center().

@@ -72,7 +72,7 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		}
 	case platform.PointerScroll:
 		rt.pointerMove(x, y)
-		rt.scroll(float32(ev.DX), float32(ev.DY), Modifiers(ev.Mods), ev.Precise, ev.Momentum)
+		rt.scroll(InputEvent{Kind: InputScroll, DX: float32(ev.DX), DY: float32(ev.DY), Mods: Modifiers(ev.Mods), Precise: ev.Precise, Momentum: ev.Momentum, Began: ev.Began, Ended: ev.Ended})
 	case platform.PointerZoom:
 		rt.pointerMove(x, y)
 		rt.zoom(float32(ev.Scale), Modifiers(ev.Mods))
@@ -490,7 +490,8 @@ func (rt *engine) pointerUp(button, clicks int) {
 	rt.requestFrame()
 }
 
-func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool) {
+func (rt *engine) scroll(ev InputEvent) {
+	dx, dy, mods, precise := ev.DX, ev.DY, ev.Mods, ev.Precise
 	chain := rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
 	rt.chain = chain[:0]
 	// From the innermost element out, the first handling its input to
@@ -499,7 +500,6 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 	// scrolls under what it shows over its text. Scroll containers move
 	// only when no handler takes it, so a handler around one, as a canvas
 	// that zooms with Ctrl and the wheel, still sees it first.
-	ev := InputEvent{Kind: InputScroll, DX: dx, DY: dy, Mods: mods, Precise: precise, Momentum: momentum}
 	for _, id := range chain {
 		if s := rt.states[id]; s != nil && s.input != nil && s.flags&flagDisabled == 0 && rt.deliver(s, ev) {
 			return

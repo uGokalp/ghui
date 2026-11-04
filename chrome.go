@@ -59,19 +59,26 @@ func (a *App) view(c *ui.Context) {
 					enter = ui.ElementTransition{Duration: 180 * time.Millisecond, Enter: &ui.Motion{X: float32(a.navigated) * 36}}
 					a.navigated = 0
 				}
-				ui.Column(c.Key(a.screen())).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Transition(enter).Children(func() {
-					switch {
-					case a.activeIssue > 0 && a.diffVisible:
-						a.diffView(c, pal)
-					case a.activeIssue > 0:
-						a.detailView(c)
-					case a.inboxShown:
-						a.inboxView(c, pal)
-					default:
-						a.listView(c, pal)
-					}
+				swiped := a.swipeShown(c)
+				page := ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
+				if swiped != 0 {
+					page.Translate(-swiped*swipeShift, 0)
+				}
+				page.Children(func() {
+					ui.Column(c.Key(a.screen())).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Transition(enter).Children(func() {
+						switch {
+						case a.activeIssue > 0 && a.diffVisible:
+							a.diffView(c, pal)
+						case a.activeIssue > 0:
+							a.detailView(c)
+						case a.inboxShown:
+							a.inboxView(c, pal)
+						default:
+							a.listView(c, pal)
+						}
+					})
 				})
-				a.swipeArrow(c, pal)
+				a.swipeArrow(c, pal, swiped)
 			})
 		})
 	})

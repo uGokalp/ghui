@@ -186,6 +186,57 @@ func TestHistoryAndSwipe(t *testing.T) {
 	}
 }
 
+func TestSwipeGoesAsFingersLeave(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": ""}}
+	f.install(t)
+	a, _ := testApp(t, KindPRs)
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	a.openReference(7, KindPRs)
+	tt.Frame()
+	a.openReference(9, KindPRs)
+	tt.Frame()
+	at := a.swiping.last
+	sweep := func(dx float32, moves int, every time.Duration) {
+		at = at.Add(time.Second)
+		a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, Precise: true, Began: true, Time: at})
+		for k := 0; k < moves; k++ {
+			at = at.Add(every)
+			a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: dx, Precise: true, Time: at})
+		}
+	}
+	lift := func() {
+		at = at.Add(16 * time.Millisecond)
+		a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, Precise: true, Ended: true, Time: at})
+	}
+	sweep(-30, 8, 16*time.Millisecond)
+	tt.Frame()
+	if a.activeIssue != 9 || a.swipeProgress(at) != -1 {
+		t.Fatalf("a swipe should wait for the fingers to leave: open %d, progress %v", a.activeIssue, a.swipeProgress(at))
+	}
+	lift()
+	tt.Frame()
+	if a.activeIssue != 7 {
+		t.Errorf("lifting after a long swipe should go back to #7: open %d", a.activeIssue)
+	}
+	sweep(10, 3, 40*time.Millisecond)
+	lift()
+	if a.activeIssue != 7 || a.swiping.springFrom <= 0 {
+		t.Errorf("a short slow swipe should spring back: open %d, spring %v", a.activeIssue, a.swiping.springFrom)
+	}
+	tt.Frame()
+	sweep(12, 3, 8*time.Millisecond)
+	lift()
+	tt.Frame()
+	if a.activeIssue != 9 {
+		t.Errorf("a flick should go forward to #9: open %d", a.activeIssue)
+	}
+	a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: 40, Precise: true, Momentum: true, Time: at.Add(16 * time.Millisecond)})
+	if a.activeIssue != 9 || a.swipeProgress(at) != 0 {
+		t.Error("momentum after a swipe should start nothing")
+	}
+}
+
 func TestRecordShortcutInSettings(t *testing.T) {
 	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
 	f.install(t)

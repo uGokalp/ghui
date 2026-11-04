@@ -329,9 +329,12 @@ type SurfaceEvent struct {
 	// DX and DY are scroll distances in DIPs; Precise marks touchpads and
 	// other devices that scroll by pixels rather than by lines. Momentum
 	// marks scrolling that continues after the fingers leave a touchpad.
-	DX, DY   float64
-	Precise  bool
-	Momentum bool
+	// Began and Ended mark the touchpad's first scroll as fingers start
+	// moving and its last as they leave, where the backend reports them.
+	DX, DY       float64
+	Precise      bool
+	Momentum     bool
+	Began, Ended bool
 	// Scale is PointerZoom's.
 	Scale float64
 	Key   Key
