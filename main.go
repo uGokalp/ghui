@@ -117,9 +117,6 @@ func run(dest GithubDestination, startURL string, tabs []savedTab, active int) {
 		w.storageError = "Could not load saved ChatGPT reviews: " + err.Error()
 	} else {
 		w.reviews = reviews
-		for _, a := range w.tabs {
-			a.chatgptReviews = reviews
-		}
 	}
 	ready := false
 	var pending []string
@@ -148,9 +145,6 @@ func run(dest GithubDestination, startURL string, tabs []savedTab, active int) {
 			Vibrancy:       mygo.VibrancySidebar,
 			Content:        ui.View(w.view),
 		})
-		for _, a := range w.tabs {
-			a.win = w.win
-		}
 		a := w.show(dest.Repo, dest.Kind)
 		if dest.Number > 0 {
 			w.openURL(startURL)

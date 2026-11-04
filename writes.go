@@ -204,8 +204,8 @@ func detailWithComment(detail IssueDetail, comment Comment) IssueDetail {
 }
 
 func (a *App) applyComment(kind ItemKind, number int, body string, comment Comment) {
-	if a.commentDrafts[number] == body {
-		delete(a.commentDrafts, number)
+	if a.drafts()[number] == body {
+		delete(a.drafts(), number)
 	}
 	// Reads that began before now may not include the comment yet.
 	comment.Posted = a.reads.detail.generation

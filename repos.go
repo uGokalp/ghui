@@ -75,11 +75,11 @@ func fetchAccountRepositories(ctx context.Context) ([]Repository, error) {
 // loadRepositoryChoices reads the recent repositories and, once a session,
 // the account's.
 func (a *App) loadRepositoryChoices() {
-	fetchAccount := !a.accountReposAsked
-	a.accountReposAsked = true
+	fetchAccount := !a.ws.accountReposAsked
+	a.ws.accountReposAsked = true
 	a.spawn(func() {
 		if recent, err := loadRecentRepositories(); err == nil {
-			a.post(func() { a.recentRepos = recent })
+			a.post(func() { a.ws.recentRepos = recent })
 		}
 		if !fetchAccount {
 			return
@@ -88,9 +88,9 @@ func (a *App) loadRepositoryChoices() {
 		defer cancel()
 		account, err := fetchAccountRepositories(ctx)
 		a.post(func() {
-			a.accountRepos = account
+			a.ws.accountRepos = account
 			if err != nil {
-				a.accountReposError = err.Error()
+				a.ws.accountReposError = err.Error()
 			}
 		})
 	})
@@ -99,12 +99,12 @@ func (a *App) loadRepositoryChoices() {
 // rememberRepository puts repo first among the recent ones.
 func (a *App) rememberRepository(repo Repository) {
 	recent := []Repository{repo}
-	for _, r := range a.recentRepos {
+	for _, r := range a.ws.recentRepos {
 		if r.lower() != repo.lower() {
 			recent = append(recent, r)
 		}
 	}
-	a.recentRepos = recent
+	a.ws.recentRepos = recent
 	a.spawn(func() { storeRecentRepository(repo) })
 }
 

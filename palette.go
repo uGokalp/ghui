@@ -129,10 +129,10 @@ func (a *App) repositoryItems() []paletteItem {
 	for _, r := range a.ws.favorites {
 		add(groupFavorite, r)
 	}
-	for _, r := range a.recentRepos {
+	for _, r := range a.ws.recentRepos {
 		add(groupRecent, r)
 	}
-	for _, r := range a.accountRepos {
+	for _, r := range a.ws.accountRepos {
 		add(groupAccount, r)
 	}
 	return items
@@ -197,8 +197,8 @@ func (a *App) openNumber(n int) {
 func (a *App) paletteMatches() []paletteItem {
 	key := paletteKey{mode: a.pal.mode, query: a.pal.query, repo: a.repo, kind: a.kind, state: a.state,
 		activeIssue: a.activeIssue, diffLayout: a.ws.diffLayout, diffVisible: a.diffVisible, diffVersion: a.diffVersion,
-		issues: sliceID(a.issues), issueCount: len(a.issues), recent: sliceID(a.recentRepos), recentCount: len(a.recentRepos),
-		account: sliceID(a.accountRepos), accountCount: len(a.accountRepos),
+		issues: sliceID(a.issues), issueCount: len(a.issues), recent: sliceID(a.ws.recentRepos), recentCount: len(a.ws.recentRepos),
+		account: sliceID(a.ws.accountRepos), accountCount: len(a.ws.accountRepos),
 		favorite: sliceID(a.ws.favorites), favoriteCount: len(a.ws.favorites), tabs: a.tabsKey()}
 	if a.pal.matches != nil && a.pal.matchesKey == key {
 		return a.pal.matches
@@ -288,11 +288,11 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 			if len(items) == 0 {
 				ui.Text(c, "Nothing matches.").FontSize(13).TextColor(pal.textFaint).Padding(12)
 			}
-			if a.pal.mode == paletteRepositories && a.accountRepos == nil {
+			if a.pal.mode == paletteRepositories && a.ws.accountRepos == nil {
 				defer func() {
 					message := "Loading your repositories…"
-					if a.accountReposError != "" {
-						message = "Could not load your repositories: " + a.accountReposError
+					if a.ws.accountReposError != "" {
+						message = "Could not load your repositories: " + a.ws.accountReposError
 					}
 					ui.Text(c, message).FontSize(12).TextColor(pal.textFaint).Padding(10)
 				}()

@@ -389,7 +389,7 @@ func (a *App) discussionMenu(m *ui.Menu, d discussion) {
 // reply does.
 func (a *App) quoteReply(text string) {
 	quoted := "> " + strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n> ") + "\n\n"
-	draft := a.commentDrafts[a.activeIssue]
+	draft := a.drafts()[a.activeIssue]
 	if draft != "" && !strings.HasSuffix(draft, "\n\n") {
 		draft = strings.TrimRight(draft, "\n") + "\n\n"
 	}
@@ -492,7 +492,7 @@ func (a *App) commentForm(c *ui.Context) {
 	posting := a.postingComment()
 	ui.Column(c.Key(fmt.Sprintf("new_comment_%s_%d", a.kind.key(), number))).Gap(10).Margin(8, 0, 0, 0).Children(func() {
 		ui.Text(c, "Add a comment").FontSize(16).Bold()
-		draft := a.commentDrafts[number]
+		draft := a.drafts()[number]
 		area := ui.TextArea(c, &draft).Lines(5, 16).Disabled(posting).Label("Comment").Placeholder("Leave a comment").Bind(&a.commentHandle).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEnter && k.Mods == ui.Cmd {
@@ -530,8 +530,8 @@ func (a *App) commentForm(c *ui.Context) {
 
 func (a *App) setCommentDraft(number int, text string) {
 	if text == "" {
-		delete(a.commentDrafts, number)
+		delete(a.drafts(), number)
 	} else {
-		a.commentDrafts[number] = text
+		a.drafts()[number] = text
 	}
 }

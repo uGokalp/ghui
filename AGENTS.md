@@ -57,6 +57,10 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   Tabs and favorites (starred repositories, in the sidebar and first in ⌘O)
   are saved in SQLite; deep links and cross-repository links open in their
   repository's tab.
+  What every tab shares lives on `Workspace` and tabs read it through
+  `a.ws`: the window and `post`, drafts by repository (`a.drafts()`),
+  ChatGPT reviews, recent and account repositories, and storage errors that
+  are not one tab's. `App` keeps only its own tab's state.
 - `commands.go`: every command (id, scope, default keys, action). Keys, the
   ⌘K palette, the menu bar (`menu.go`) and Settings all read this list;
   add a command here rather than a `c.Shortcut` in a view. `keys.go` names

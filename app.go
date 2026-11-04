@@ -34,8 +34,7 @@ type CachedDetail struct {
 }
 
 type App struct {
-	win *mygo.Window
-	ws  *Workspace
+	ws *Workspace
 	// id keys the tab's elements; begun says its first reads have started.
 	id     int
 	begun  bool
@@ -46,8 +45,6 @@ type App struct {
 	keyRowShown     bool
 	focusCommentBox bool
 	commentHandle   ui.Handle
-	// postFn replaces post in tests, which run without a window.
-	postFn func(func())
 	// bg tracks background work, so tests can wait for it.
 	bg sync.WaitGroup
 
@@ -97,33 +94,29 @@ type App struct {
 	detailList            ui.ListState
 	jumpToComments        bool
 
-	diffVisible       bool
-	diffLoading       bool
-	diffLoaded        bool
-	diffFiles         []*diffFile
-	diffList          ui.ListState
-	diffFilter        string
-	diffFocus         string
-	diffViewed        map[string]bool
-	diffFileList      ui.ListState
-	diffFor           int
-	checksExpanded    bool
-	diffTreeFollows   int
-	pal               paletteState
-	toast             string
-	recentRepos       []Repository
-	accountRepos      []Repository
-	accountReposAsked bool
-	accountReposError string
-	services          ui.Services
-	diffClosedDirs    map[string]bool
-	diffFilterHandle  ui.Handle
-	openCounts        map[ItemKind]int
-	diffCollapsed     map[string]bool
-	diffVersion       int
-	diffCache         diffLayout
-	diffError         string
-	pendingURLDiff    bool
+	diffVisible      bool
+	diffLoading      bool
+	diffLoaded       bool
+	diffFiles        []*diffFile
+	diffList         ui.ListState
+	diffFilter       string
+	diffFocus        string
+	diffViewed       map[string]bool
+	diffFileList     ui.ListState
+	diffFor          int
+	checksExpanded   bool
+	diffTreeFollows  int
+	pal              paletteState
+	toast            string
+	services         ui.Services
+	diffClosedDirs   map[string]bool
+	diffFilterHandle ui.Handle
+	openCounts       map[ItemKind]int
+	diffCollapsed    map[string]bool
+	diffVersion      int
+	diffCache        diffLayout
+	diffError        string
+	pendingURLDiff   bool
 
 	referenceLoading bool
 	referenceNumber  int
@@ -151,13 +144,8 @@ type App struct {
 	ciQueued         int
 	ciCountsKnown    bool
 
-	commentDrafts    map[int]string
-	repositoryDrafts map[string]map[int]string
-
-	chatgptReviews       map[string]ChatgptReview
-	chatgptReviewPending map[string]bool
-	chatgptReviewError   string
-	lastReviewPR         string
+	chatgptReviewError string
+	lastReviewPR       string
 
 	openPRVisible bool
 	openPRText    string
@@ -205,24 +193,29 @@ func newApp(repo Repository, kind ItemKind) *App {
 		diffViewed:  map[string]bool{}, diffClosedDirs: map[string]bool{}, diffCollapsed: map[string]bool{}, openCounts: map[ItemKind]int{},
 		closeOp: newWriteOp(), closePROp: newWriteOp(), mergeOp: newWriteOp(), readyOp: newWriteOp(), commentOp: newWriteOp(),
 		mergeInfos: map[int]MergeInfo{}, mergeInfoPending: map[int]bool{}, mergeInfoFailed: map[int]bool{},
-		commentDrafts: map[int]string{}, repositoryDrafts: map[string]map[int]string{},
-		chatgptReviews: map[string]ChatgptReview{}, chatgptReviewPending: map[string]bool{},
 		markdownCache: map[string]string{},
 	}
 	return a
 }
 
 // post runs fn on the main thread with the app's state, then redraws.
-func (a *App) post(fn func()) {
-	if a.postFn != nil {
-		a.postFn(fn)
-		return
+func (a *App) post(fn func()) { a.ws.post(fn) }
+
+// drafts are the unsent comments of the tab's repository, by item.
+func (a *App) drafts() map[int]string {
+	key := a.repo.lower()
+	if a.ws.drafts[key] == nil {
+		a.ws.drafts[key] = map[int]string{}
 	}
-	if a.win != nil {
-		a.win.Update(fn)
-		return
+	return a.ws.drafts[key]
+}
+
+// storageProblem is the tab's storage error, or else the workspace's.
+func (a *App) storageProblem() string {
+	if a.storageError != "" {
+		return a.storageError
 	}
-	mygo.RunOnMain(fn)
+	return a.ws.storageError
 }
 
 func (a *App) spawn(fn func()) { a.bg.Go(fn) }
@@ -776,7 +769,6 @@ func (a *App) changeRepository(repo Repository) bool {
 	if repo.lower() == a.repo.lower() {
 		return false
 	}
-	a.repositoryDrafts[a.repo.lower()] = a.commentDrafts
 	a.closeIssue()
 	a.dropDiff()
 	a.reads.cancel()
@@ -787,10 +779,6 @@ func (a *App) changeRepository(repo Repository) bool {
 	clear(a.markdownCache)
 	a.issues = nil
 	clear(a.selected)
-	a.commentDrafts = a.repositoryDrafts[repo.lower()]
-	if a.commentDrafts == nil {
-		a.commentDrafts = map[int]string{}
-	}
 	for _, op := range []*writeOp{&a.commentOp, &a.closeOp, &a.closePROp, &a.mergeOp, &a.readyOp} {
 		op.reset()
 	}
@@ -800,8 +788,8 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.updated, a.storageError = "", ""
 	a.ciCountsKnown = false
 	a.changeState("OPEN")
-	if a.win != nil && a.ws.current() == a {
-		a.win.SetTitle("GitHub · " + repo.String())
+	if a.ws.win != nil && a.ws.current() == a {
+		a.ws.win.SetTitle("GitHub · " + repo.String())
 	}
 	clear(a.openCounts)
 	a.startCICounts()
@@ -959,7 +947,7 @@ func (a *App) resetMergeInfos() {
 	clear(a.mergeInfoFailed)
 }
 
-func (a *App) commentDraft() string { return a.commentDrafts[a.activeIssue] }
+func (a *App) commentDraft() string { return a.drafts()[a.activeIssue] }
 
 func (a *App) postingComment() bool {
 	return a.commentOp.loading && a.commentKind == a.kind && a.commentOp.number == a.activeIssue
@@ -1024,7 +1012,7 @@ func (a *App) chatgptReviewMarker(issue Issue) string {
 	if issue.Kind != KindPRs {
 		return ""
 	}
-	if _, ok := a.chatgptReviews[strings.ToLower(issue.githubURL(a.repo))]; ok {
+	if _, ok := a.ws.reviews[strings.ToLower(issue.githubURL(a.repo))]; ok {
 		return " · ChatGPT review"
 	}
 	return ""
@@ -1058,25 +1046,25 @@ func (a *App) startChatgptReview(target string) {
 		return
 	}
 	key := strings.ToLower(target)
-	if a.chatgptReviewPending[key] {
+	if a.ws.reviewPending[key] {
 		return
 	}
-	review, ok := a.chatgptReviews[key]
+	review, ok := a.ws.reviews[key]
 	if !ok {
 		review = ChatgptReview{Key: key, PRURL: target}
 	}
-	a.chatgptReviews[key] = review
-	a.chatgptReviewPending[key] = true
+	a.ws.reviews[key] = review
+	a.ws.reviewPending[key] = true
 	a.lastReviewPR = target
 	a.chatgptReviewError = ""
 	a.spawn(func() {
 		resolved, launchError, storageError := runChatgptReview(review)
 		a.post(func() {
-			delete(a.chatgptReviewPending, resolved.Key)
-			a.chatgptReviews[resolved.Key] = resolved
+			delete(a.ws.reviewPending, resolved.Key)
+			a.ws.reviews[resolved.Key] = resolved
 			a.chatgptReviewError = launchError
 			if storageError != "" {
-				a.storageError = storageError
+				a.ws.storageError = storageError
 			}
 		})
 	})

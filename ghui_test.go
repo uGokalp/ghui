@@ -433,11 +433,11 @@ func TestPostedCommentStaysUntilAReadIncludesIt(t *testing.T) {
 	a.issues = []Issue{{Kind: KindIssues, Number: 3, State: "OPEN", Comments: 1}}
 	a.activeIssue = 3
 	a.detail = IssueDetail{Issue: a.issues[0], Comments: []Comment{{ID: "a"}}}
-	a.commentDrafts[3] = "hello"
+	a.drafts()[3] = "hello"
 	r := a.beginDetailFetch(false)
 	a.applyComment(KindIssues, 3, "hello", Comment{ID: "new", Body: "hello"})
-	if a.commentDrafts[3] != "" || len(a.detail.Comments) != 2 || a.issues[0].Comments != 2 {
-		t.Fatalf("after posting: %+v drafts %v", a.detail, a.commentDrafts)
+	if a.drafts()[3] != "" || len(a.detail.Comments) != 2 || a.issues[0].Comments != 2 {
+		t.Fatalf("after posting: %+v drafts %v", a.detail, a.drafts())
 	}
 	a.applyDetailResult(DetailResult{Request: r, Part: PartComments, Done: true, Detail: IssueDetail{Comments: []Comment{{ID: "a"}}, Issue: Issue{Comments: 1}}})
 	if len(a.detail.Comments) != 2 || a.detail.Comments[1].ID != "new" {
@@ -763,7 +763,7 @@ func TestCopyLinks(t *testing.T) {
 		t.Errorf("clipboard = %q", got)
 	}
 	a.quoteReply(a.detail.Comments[0].Body)
-	if got := a.commentDrafts[7]; got != "> line one\n> line two\n\n" {
+	if got := a.drafts()[7]; got != "> line one\n> line two\n\n" {
 		t.Errorf("quote = %q", got)
 	}
 	tt.Frame()
@@ -793,7 +793,7 @@ func TestSwitchRepository(t *testing.T) {
 		for _, fn := range q.take() {
 			fn()
 		}
-		if a.accountRepos != nil {
+		if a.ws.accountRepos != nil {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -811,8 +811,8 @@ func TestSwitchRepository(t *testing.T) {
 	if a.repo != (Repository{"egoist", "mygo"}) || a.pal.open || a.kind != KindPRs {
 		t.Fatalf("repo %v open %v kind %v", a.repo, a.pal.open, a.kind)
 	}
-	if a.recentRepos[0] != a.repo || len(a.recentRepos) < 3 {
-		t.Errorf("recent = %v", a.recentRepos)
+	if a.ws.recentRepos[0] != a.repo || len(a.ws.recentRepos) < 3 {
+		t.Errorf("recent = %v", a.ws.recentRepos)
 	}
 	a.togglePalette()
 	a.pal.query = "https://github.com/cli/cli/pull/3"
@@ -943,7 +943,7 @@ func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
 	w, q := testWorkspace(t)
 	v := w.show(Repository{"vlang", "v"}, KindPRs)
 	other := w.show(Repository{"vlang", "ui"}, KindIssues)
-	other.commentDrafts[7] = "half written"
+	other.drafts()[7] = "half written"
 	w.close(w.find(other.repo))
 	if !other.closed {
 		t.Fatal("a closed tab should be marked closed")
@@ -954,8 +954,8 @@ func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
 		t.Error("a closed tab should not start reads")
 	}
 	again := w.show(Repository{"vlang", "ui"}, KindIssues)
-	if again == other || again.commentDrafts[7] != "half written" {
-		t.Errorf("a reopened repository should get its drafts back: %v", again.commentDrafts)
+	if again == other || again.drafts()[7] != "half written" {
+		t.Errorf("a reopened repository should get its drafts back: %v", again.drafts())
 	}
 
 	w.activate(w.find(v.repo))

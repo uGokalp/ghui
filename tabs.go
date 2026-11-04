@@ -53,9 +53,18 @@ type Workspace struct {
 	// so that they outlive a tab's closing.
 	drafts map[string]map[int]string
 
+	// reviews are the ChatGPT reviews, by PR URL.
 	reviews       map[string]ChatgptReview
 	reviewPending map[string]bool
-	storageError  string
+	// storageError is a failure to load or save what every tab shares.
+	storageError string
+
+	// recentRepos and accountRepos are the repositories to switch to; the
+	// account's are asked once a session.
+	recentRepos       []Repository
+	accountRepos      []Repository
+	accountReposAsked bool
+	accountReposError string
 }
 
 func newWorkspace() *Workspace {
@@ -82,17 +91,7 @@ func (w *Workspace) find(repo Repository) int {
 func (w *Workspace) add(repo Repository, kind ItemKind) *App {
 	a := newApp(repo, kind)
 	w.nextID++
-	a.ws, a.id, a.win, a.postFn = w, w.nextID, w.win, w.postFn
-	a.chatgptReviews, a.chatgptReviewPending = w.reviews, w.reviewPending
-	a.repositoryDrafts = w.drafts
-	if drafts := w.drafts[repo.lower()]; drafts != nil {
-		a.commentDrafts = drafts
-	}
-	a.storageError = w.storageError
-	if cur := w.current(); cur != nil {
-		a.recentRepos, a.accountRepos = cur.recentRepos, cur.accountRepos
-		a.accountReposAsked = cur.accountRepos != nil
-	}
+	a.ws, a.id = w, w.nextID
 	w.tabs = slices.Insert(w.tabs, min(w.active+1, len(w.tabs)), a)
 	return a
 }
@@ -450,7 +449,6 @@ func (a *App) begin() {
 // the repository's next tab, and its writes finish on their own.
 func (a *App) retire() {
 	a.closed, a.loading = true, false
-	a.repositoryDrafts[a.repo.lower()] = a.commentDrafts
 	a.reads.cancel()
 }
 

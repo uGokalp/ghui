@@ -455,14 +455,14 @@ func (a *App) listFooter(c *ui.Context, pal *palette, visible []Issue) {
 	} else if a.stopCIMessage != "" {
 		status += " · " + a.stopCIMessage
 	}
-	if a.storageError != "" {
+	if a.storageProblem() != "" {
 		status += " · Could not save " + items + " locally"
 	}
 	// A fixed height, so that its button coming and going moves nothing.
 	ui.Row(c).Height(footerH).Shrink(0).Padding(0, 10, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 		text := ui.Text(c, status).FontSize(11.5).TextColor(t.TextMuted).Grow(1).Shrink(1).SingleLine().FontFeatures("tnum")
-		if a.storageError != "" {
-			text.Tooltip(a.storageError)
+		if problem := a.storageProblem(); problem != "" {
+			text.Tooltip(problem)
 		}
 		switch {
 		case a.hasNext:
