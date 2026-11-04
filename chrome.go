@@ -144,9 +144,10 @@ func tabs(c *ui.Context, group string, selected *int, label string, widths []flo
 	track.Draw(func(p *ui.Painter, r ui.Rect) {
 		f := ui.Rect{X: r.X + left, Y: r.Y + pad, W: width, H: r.H - 2*pad}
 		if dark {
-			p.Shadow(f, 6, 0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.35))
-			p.Fill(f, face, 6)
-			p.Fill(ui.Rect{X: f.X + 3, Y: f.Y, W: f.W - 6, H: 1}, ui.RGBA(255, 255, 255, 0.1), 0)
+			// Lit at its edge, as the chosen tab and sidebar row are.
+			p.Shadow(f, 6, 0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.3))
+			p.Fill(f, ui.RGBA(255, 255, 255, 0.1), 6)
+			p.Fill(ui.Rect{X: f.X + 1, Y: f.Y + 1, W: f.W - 2, H: f.H - 2}, face, 5)
 			return
 		}
 		p.Shadow(f, 6, 0, 0.5, 1.5, 0, ui.RGBA(0, 0, 0, 0.13))

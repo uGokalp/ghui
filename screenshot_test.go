@@ -33,6 +33,16 @@ func TestScreenshots(t *testing.T) {
 		tt := ui.NewTester(a.view, 1440, 860)
 		tt.Frame()
 		savePNG(t, tt, kind.key()+"_list.png")
+		if kind == KindPRs {
+			other := a.ws.add(Repository{Owner: "vlang", Name: "ui"}, kind)
+			other.retire()
+			tt.SetDark(true)
+			tt.Frame()
+			tt.Advance(1e9)
+			tt.Frame()
+			savePNG(t, tt, "dark_tabs.png")
+			tt.SetDark(false)
+		}
 		a.listState().ScrollTo(4, ui.Start)
 		tt.Frame()
 		tt.Advance(1e9)

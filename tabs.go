@@ -263,12 +263,15 @@ func (a *App) tab(c *ui.Context, pal *palette, i int, t *App) {
 	w := a.ws
 	on := t == a
 	row := ui.Row(c.Key(t.id)).Height(32).Width(220).Shrink(1).MinWidth(96).Gap(2).Padding(0, 4, 0, 0).AlignItems(ui.Center).Radius(8)
+	// The tab shown is lit as the sidebar's chosen row, on the same wash.
+	// Every tab has room for its edge, so switching moves nothing.
+	row.Border(1, ui.Transparent)
 	hovered := row.Hovered()
 	bg := ui.Transparent
 	switch {
 	case on:
-		bg = pal.card
-		row.Shadow(0, 0.5, 1.5, 0, ui.RGBA(0, 0, 0, 0.1))
+		bg = pal.rowSelected
+		chosen(row, pal)
 	case hovered:
 		bg = pal.rowHover
 	}

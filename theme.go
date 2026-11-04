@@ -78,7 +78,7 @@ var darkPalette = palette{
 	viewed:      ui.RGB(111, 208, 148),
 	attention:   ui.Hex("#f0a33a"),
 	segTrack:    ui.RGBA(0, 0, 0, 0.28),
-	segFace:     ui.Hex("#4b4b53"),
+	segFace:     ui.Hex("#38383e"),
 }
 
 func paletteFor(c *ui.Context) *palette {
