@@ -91,6 +91,8 @@ type App struct {
 	detailCommentsLoaded  bool
 	detailCache           map[int]CachedDetail
 	detailCacheOrder      []int
+	hover                 hoverIntent
+	hoverSeen             int
 	detailError           string
 	detailList            ui.ListState
 	jumpToComments        bool
@@ -283,6 +285,7 @@ func (a *App) cacheDetail(number int, detail CachedDetail) {
 }
 
 func (a *App) clearDetailCache() {
+	a.reads.prefetch.cancel()
 	clear(a.detailCache)
 	a.detailCacheOrder = a.detailCacheOrder[:0]
 }
@@ -594,6 +597,7 @@ func (a *App) openIssue(number int) {
 	}
 	a.closeDiff()
 	a.stopDetail()
+	a.reads.prefetch.cancel()
 	a.keepDetailScroll()
 	a.activeIssue = number
 	a.checksExpanded = false

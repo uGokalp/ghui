@@ -43,6 +43,7 @@ func (a *App) view(c *ui.Context) {
 	}
 	a.trackPage()
 	a.typingNow = a.typing(c)
+	a.startHoverFrame()
 	a.shortcuts(c)
 	row := ui.Row(c).Fill().AlignItems(ui.Stretch).HandleInput(a.swipeInput)
 	backdrop(c, row, pal)

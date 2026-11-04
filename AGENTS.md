@@ -31,6 +31,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 - `reads.go`: the read slot: one per kind of read in a tab. Beginning a read
   cancels the one before; results carry its token and stale ones are dropped.
   `App.reads.cancel()` stops every read, as a tab retires or switches repository.
+- `prefetch.go`: a list row the pointer rests on (`prefetchDwell`) loads its
+  item into the detail cache, one at a time in the `prefetch` read slot;
+  opening an item, a write or a refresh stops it.
 - `writes.go`: writes from the app's side: `startWrite` runs one and lands it,
   patching every copy of the item (moving it between Open and Closed by its
   state) and superseding older reads; a write supplies only its `gh` call and

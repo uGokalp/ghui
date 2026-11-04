@@ -72,6 +72,7 @@ func (a *App) startWrite(op *writeOp, issue Issue, write func(Repository, Issue)
 // stops the reads begun before it so they cannot restore the old item.
 func (a *App) landWrite(before Issue, patch func(Issue) Issue) {
 	number, kind := before.Number, before.Kind
+	a.reads.prefetch.cancel()
 	latest := before
 	if a.kind == kind {
 		if i := slices.IndexFunc(a.issues, func(i Issue) bool { return i.Number == number }); i >= 0 {
@@ -214,6 +215,7 @@ func (a *App) applyComment(kind ItemKind, number int, body string, comment Comme
 func (a *App) landComment(kind ItemKind, number int, comment Comment) {
 	// Reads that began before now may not include the comment yet.
 	comment.Posted = a.reads.detail.generation
+	a.reads.prefetch.cancel()
 	if cached, ok := a.detailCache[number]; ok && cached.Detail.Issue.Kind == kind {
 		cached.Detail = detailWithComment(cached.Detail, comment)
 		a.detailCache[number] = cached

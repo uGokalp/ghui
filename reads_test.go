@@ -23,7 +23,7 @@ func TestReadSlotDropsOlderTokens(t *testing.T) {
 
 func TestTabReadsCancelEverySlot(t *testing.T) {
 	var r tabReads
-	slots := []*readSlot{&r.list, &r.detail, &r.diff, &r.reference, &r.mergeInfo, &r.ciCounts, &r.openCounts}
+	slots := []*readSlot{&r.list, &r.detail, &r.prefetch, &r.diff, &r.reference, &r.mergeInfo, &r.ciCounts, &r.openCounts}
 	tokens := make([]readToken, len(slots))
 	for i, s := range slots {
 		tokens[i] = s.begin()

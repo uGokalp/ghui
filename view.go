@@ -229,6 +229,9 @@ func (a *App) issueRow(c *ui.Context, i Issue, now time.Time) {
 	case onKey || row.Hovered():
 		bg = pal.rowHover
 	}
+	if row.Hovered() {
+		a.hoverRow(c, i.Number)
+	}
 	if onKey && !selected {
 		row.InsetShadow(3, 0, 0, 0, t.Accent.Alpha(0.55))
 	}
