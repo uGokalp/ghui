@@ -14,11 +14,13 @@ import (
 )
 
 const usage = `Usage: ghui OWNER/REPO|GITHUB_URL [--issues] [--check]
+       ghui guide PULL_REQUEST [--agent NAME | --file FILE] [--open]
 
   ghui vlang/v                Open the pull requests
   ghui vlang/v --issues       Start with issues
   ghui https://github.com/vlang/v/pull/42
   ghui vlang/v --check        Fetch one page and print a summary
+  ghui guide vlang/v#42       Write a pull request's guided review (ghui guide --help)
 
 Requires GitHub CLI (gh). Authenticate with gh auth login.`
 
@@ -33,6 +35,9 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if len(args) > 0 && args[0] == "guide" {
+		os.Exit(guideCommand(args[1:], os.Stdout, os.Stderr, os.Stdin))
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println(usage)

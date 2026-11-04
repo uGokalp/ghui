@@ -1043,17 +1043,63 @@ func TestGuideResolve(t *testing.T) {
 	if len(refs) != 3 || refs["h3"] != (hunkRef{"b.go", 0}) || !strings.Contains(digest, "### h2 @@ -9") || !strings.Contains(digest, "left out: go.sum") {
 		t.Fatalf("refs = %v\n%s", refs, digest)
 	}
-	g, err := decodeClaudeGuide([]byte(`{"is_error":false,"structured_output":{"title":"T","summary":"S","chapters":[
+	g, err := decodeGuide([]byte("Here it is:\n```json\n" + `{"title":"T","summary":"S","chapters":[
 		{"title":"Core","stops":[{"title":"One","summary":"s","importance":"critical","hunks":["h3","h1","h9"]}]},
-		{"title":"Empty","stops":[{"title":"None","summary":"s","importance":"normal","hunks":["h9"]}]}]}}`))
+		{"title":"Empty","stops":[{"title":"None","summary":"s","importance":"normal","hunks":["h9"]}]}]}` + "\n```"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.resolve(refs, patches)
-	if len(g.Chapters) != 1 || len(g.stops()) != 1 || len(g.stops()[0].refs) != 2 || g.stops()[0].refs[0] != (hunkRef{"b.go", 0}) {
+	if len(g.Chapters) != 1 || len(g.stops()) != 1 || len(g.stops()[0].Refs) != 2 || g.stops()[0].Refs[0] != (hunkRef{"b.go", 0}) {
 		t.Errorf("chapters = %+v", g.Chapters)
 	}
 	if len(g.others) != 2 || g.others[0] != (hunkRef{"a.go", 1}) || g.others[1] != (hunkRef{"go.sum", 0}) {
 		t.Errorf("others = %+v", g.others)
+	}
+}
+
+func TestGuideAgentsAndLinks(t *testing.T) {
+	if got := strings.Join(guideAgentIDs(), ","); got != "claude,codex,pi" {
+		t.Errorf("agents = %s", got)
+	}
+	if _, err := findGuideAgent("copilot"); err == nil || !strings.Contains(err.Error(), "claude, codex, pi") {
+		t.Errorf("unknown agent: %v", err)
+	}
+	for _, k := range guideAgentKinds {
+		if a := k.make("/bin/" + k.bin); a.Name() != k.name {
+			t.Errorf("%s names itself %s", k.id, a.Name())
+		}
+	}
+	repo, n, err := parsePullRequestRef("vlang/v#42")
+	if err != nil || repo != (Repository{"vlang", "v"}) || n != 42 {
+		t.Errorf("ref = %v %d %v", repo, n, err)
+	}
+	if _, _, err := parsePullRequestRef("https://github.com/vlang/v/issues/3"); err == nil {
+		t.Error("an issue was taken for a pull request")
+	}
+	d, err := parseGithubDestination("ghui://github.com/vlang/v/pull/42/guide")
+	if err != nil || !d.Guide || !d.Diff || d.Number != 42 {
+		t.Errorf("guide link = %+v, %v", d, err)
+	}
+	if _, err := parseGithubDestination("https://github.com/vlang/v/pull/42/guide"); err == nil {
+		t.Error("a GitHub page named guide was taken")
+	}
+}
+
+func TestGuideStoreRoundTrip(t *testing.T) {
+	g := &guide{Title: "T", Agent: "Pi", Chapters: []guideChapter{{Title: "C", Stops: []guideStop{{Title: "S", Refs: []hunkRef{{"a.go", 0}}}}}}}
+	if err := storeGuide("o/r#1@abc", g); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readGuide("o/r#1@abc")
+	if err != nil || got == nil || got.Agent != "Pi" || got.stops()[0].Refs[0] != (hunkRef{"a.go", 0}) {
+		t.Fatalf("read = %+v, %v", got, err)
+	}
+	got.place([]editor.FilePatch{{OldName: "a.go", NewName: "a.go", Hunks: []editor.PatchHunk{{}, {}}}})
+	if len(got.stops()) != 1 || len(got.others) != 1 {
+		t.Errorf("placed = %+v others %v", got.Chapters, got.others)
+	}
+	if missing, err := readGuide("o/r#1@def"); missing != nil || err != nil {
+		t.Errorf("missing = %v, %v", missing, err)
 	}
 }

@@ -551,6 +551,11 @@ func (a *App) refresh() {
 		a.ws.startInboxFetch()
 	case a.diffVisible:
 		a.startDiffFetch()
+		// A guide ghui guide wrote since shows.
+		if job := a.guideJob(); a.guideShown && (job == nil || !job.loading) {
+			delete(a.ws.guides, a.guideKey())
+			a.loadGuide(false)
+		}
 	case a.activeIssue > 0:
 		if !a.detailLoading {
 			a.startDetailFetch(false)
@@ -845,6 +850,16 @@ func (a *App) openDestination(dest GithubDestination) {
 		a.listState().ScrollTo(0, ui.Start)
 	}
 	a.pendingURLDiff = dest.Diff
+	if dest.Diff {
+		a.guideShown = dest.Guide
+		// What ghui guide saved since replaces what was looked at.
+		prefix := guideKey(dest.Repo, dest.Number, "")
+		for key, job := range a.ws.guides {
+			if strings.HasPrefix(key, prefix) && !job.loading {
+				delete(a.ws.guides, key)
+			}
+		}
+	}
 	if a.pendingURLDiff && a.activeIssue > 0 && a.detailLoaded && !a.detailLoading {
 		a.pendingURLDiff = false
 		a.startDiffFetch()

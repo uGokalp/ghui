@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +23,8 @@ type guide struct {
 	Title    string         `json:"title"`
 	Summary  string         `json:"summary"`
 	Chapters []guideChapter `json:"chapters"`
-	// agent wrote it; others are the hunks no stop shows.
-	agent  string
+	// Agent wrote it; others are the hunks no stop shows.
+	Agent  string `json:"agent,omitempty"`
 	others []hunkRef
 }
 
@@ -37,18 +34,19 @@ type guideChapter struct {
 }
 
 type guideStop struct {
-	Title      string   `json:"title"`
-	Summary    string   `json:"summary"`
-	Importance string   `json:"importance"`
-	Hunks      []string `json:"hunks"`
-	refs       []hunkRef
+	Title      string `json:"title"`
+	Summary    string `json:"summary"`
+	Importance string `json:"importance"`
+	// Hunks are the aliases the agent names, and Refs the hunks they are.
+	Hunks []string  `json:"hunks,omitempty"`
+	Refs  []hunkRef `json:"refs,omitempty"`
 }
 
 // hunkRef is a hunk of the pull request: its file's name, and its index
 // in the file's patch as GitHub sent it.
 type hunkRef struct {
-	file string
-	hunk int
+	File string `json:"file"`
+	Hunk int    `json:"hunk"`
 }
 
 func (g *guide) stops() []*guideStop {
@@ -95,7 +93,7 @@ func guideDigest(issue Issue, repo Repository, patches []editor.FilePatch) (stri
 		}
 		for i, h := range p.Hunks {
 			alias := "h" + strconv.Itoa(len(hunks)+1)
-			ref := hunkRef{file: f.name, hunk: i}
+			ref := hunkRef{File: f.name, Hunk: i}
 			refs[alias] = ref
 			hunks = append(hunks, entry{alias, ref, h})
 		}
@@ -121,8 +119,8 @@ func guideDigest(issue Issue, repo Repository, patches []editor.FilePatch) (stri
 	b.WriteString("\nThe hunks, by file:\n")
 	file := ""
 	for k, e := range hunks {
-		if e.ref.file != file {
-			file = e.ref.file
+		if e.ref.File != file {
+			file = e.ref.File
 			fmt.Fprintf(&b, "\n## %s\n", file)
 		}
 		fmt.Fprintf(&b, "\n### %s @@ -%d,%d +%d,%d @@ %s\n", e.alias, e.h.OldStart, e.h.OldLines, e.h.NewStart, e.h.NewLines, e.h.Section)
@@ -170,30 +168,51 @@ func truncate(s string, n int) string {
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
-// resolve maps the stops' aliases to hunks, drops what names none, and
-// keeps the hunks no stop shows as others, in the diff's order.
+// resolve maps the stops' aliases to hunks, then places them.
 func (g *guide) resolve(refs map[string]hunkRef, patches []editor.FilePatch) {
-	shown := map[hunkRef]bool{}
 	for c := range g.Chapters {
-		ch := &g.Chapters[c]
-		stops := ch.Stops[:0]
-		for _, s := range ch.Stops {
-			s.refs = nil
+		for i := range g.Chapters[c].Stops {
+			s := &g.Chapters[c].Stops[i]
+			s.Refs = nil
 			for _, alias := range s.Hunks {
-				if ref, ok := refs[strings.TrimSpace(alias)]; ok && !shown[ref] {
-					shown[ref] = true
-					s.refs = append(s.refs, ref)
+				if ref, ok := refs[strings.TrimSpace(alias)]; ok {
+					s.Refs = append(s.Refs, ref)
 				}
 			}
-			if len(s.refs) > 0 {
+			s.Hunks = nil
+		}
+	}
+	g.place(patches)
+}
+
+// place keeps the hunks the diff has, each in its first stop, drops what
+// shows none, and keeps the hunks no stop shows as others, in the diff's
+// order.
+func (g *guide) place(patches []editor.FilePatch) {
+	exists := map[hunkRef]bool{}
+	for _, p := range patches {
+		name := either(p.NewName != "", p.NewName, p.OldName)
+		for i := range p.Hunks {
+			exists[hunkRef{name, i}] = true
+		}
+	}
+	shown := map[hunkRef]bool{}
+	chapters := g.Chapters[:0]
+	for _, ch := range g.Chapters {
+		stops := ch.Stops[:0]
+		for _, s := range ch.Stops {
+			refs := s.Refs[:0]
+			for _, ref := range s.Refs {
+				if exists[ref] && !shown[ref] {
+					shown[ref] = true
+					refs = append(refs, ref)
+				}
+			}
+			if s.Refs = refs; len(refs) > 0 {
 				stops = append(stops, s)
 			}
 		}
-		ch.Stops = stops
-	}
-	chapters := g.Chapters[:0]
-	for _, ch := range g.Chapters {
-		if len(ch.Stops) > 0 {
+		if ch.Stops = stops; len(stops) > 0 {
 			chapters = append(chapters, ch)
 		}
 	}
@@ -209,40 +228,6 @@ func (g *guide) resolve(refs map[string]hunkRef, patches []editor.FilePatch) {
 	}
 }
 
-// guideAgent is a coding agent's CLI that writes guides.
-type guideAgent struct {
-	name string
-	path string
-}
-
-func findGuideAgent() (guideAgent, error) {
-	home, _ := os.UserHomeDir()
-	for _, a := range []struct {
-		name string
-		bin  string
-		dirs []string
-	}{
-		{"Claude", "claude", []string{filepath.Join(home, ".local/bin"), filepath.Join(home, ".claude/local"), "/opt/homebrew/bin", "/usr/local/bin"}},
-		{"Codex", "codex", []string{filepath.Join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"}},
-	} {
-		if path, err := exec.LookPath(a.bin); err == nil {
-			return guideAgent{a.name, path}, nil
-		}
-		// Apps opened from Finder inherit a minimal PATH.
-		dirs := a.dirs
-		if nvm, _ := filepath.Glob(filepath.Join(home, ".nvm/versions/node/*/bin")); len(nvm) > 0 {
-			dirs = append(dirs, nvm[len(nvm)-1])
-		}
-		for _, dir := range dirs {
-			path := filepath.Join(dir, a.bin)
-			if info, err := os.Stat(path); err == nil && !info.IsDir() {
-				return guideAgent{a.name, path}, nil
-			}
-		}
-	}
-	return guideAgent{}, errors.New("Guided review needs the Claude Code or Codex CLI. Install one and sign in, then try again.")
-}
-
 // guideTimeout gives a larger change longer, from a minute and a half to
 // five minutes.
 func guideTimeout(hunks int) time.Duration {
@@ -250,8 +235,7 @@ func guideTimeout(hunks int) time.Duration {
 }
 
 // writeGuide asks the agent for a guide of the digest. It runs in an empty
-// directory with no tools, so that the agent reads no project's rules and
-// changes nothing.
+// directory, so that the agent reads no project's rules.
 func writeGuide(ctx context.Context, agent guideAgent, digest string, hunks int) (*guide, error) {
 	ctx, cancel := context.WithTimeout(ctx, guideTimeout(hunks))
 	defer cancel()
@@ -260,69 +244,35 @@ func writeGuide(ctx context.Context, agent guideAgent, digest string, hunks int)
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	var cmd *exec.Cmd
-	out := filepath.Join(dir, "guide.json")
-	switch agent.name {
-	case "Codex":
-		schema := filepath.Join(dir, "schema.json")
-		if err := os.WriteFile(schema, []byte(guideSchema), 0o600); err != nil {
-			return nil, err
-		}
-		cmd = exec.CommandContext(ctx, agent.path, "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check",
-			"--cd", dir, "--output-schema", schema, "--output-last-message", out, "-")
-		digest = guideSystemPrompt + "\n\n" + digest
-	default:
-		cmd = exec.CommandContext(ctx, agent.path, "-p", "--output-format", "json", "--json-schema", guideSchema,
-			"--model", "sonnet", "--permission-mode", "dontAsk", "--no-session-persistence", "--tools", "",
-			"--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--system-prompt", guideSystemPrompt)
-	}
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(agent.path)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	cmd.Stdin = strings.NewReader(digest)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	data, err := agent.write(ctx, dir, digest)
+	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return nil, fmt.Errorf("%s took too long to write the guide.", agent.name)
+			return nil, fmt.Errorf("%s took too long to write the guide.", agent.Name())
 		}
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
-		}
-		return nil, fmt.Errorf("%s could not write the guide: %s", agent.name, ellipsize(either(msg != "", msg, err.Error()), 300))
+		return nil, err
 	}
-	if agent.name == "Codex" {
-		data, err := os.ReadFile(out)
-		if err != nil {
-			return nil, fmt.Errorf("Codex wrote no guide: %v", err)
-		}
-		return decodeGuide(data)
+	g, err := decodeGuide(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", agent.Name(), err)
 	}
-	return decodeClaudeGuide(stdout.Bytes())
-}
-
-func decodeClaudeGuide(data []byte) (*guide, error) {
-	var r struct {
-		IsError          bool            `json:"is_error"`
-		Result           string          `json:"result"`
-		StructuredOutput json.RawMessage `json:"structured_output"`
-	}
-	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, fmt.Errorf("Could not read Claude's answer: %v", err)
-	}
-	if r.IsError {
-		return nil, fmt.Errorf("Claude could not write the guide: %s", ellipsize(r.Result, 300))
-	}
-	if len(r.StructuredOutput) > 0 && string(r.StructuredOutput) != "null" {
-		return decodeGuide(r.StructuredOutput)
-	}
-	return decodeGuide([]byte(r.Result))
+	g.Agent = agent.Name()
+	return g, nil
 }
 
 func decodeGuide(data []byte) (*guide, error) {
 	var g guide
-	if err := json.Unmarshal(data, &g); err != nil {
+	if err := json.Unmarshal(extractJSON(data), &g); err != nil {
 		return nil, fmt.Errorf("The guide was not valid JSON: %v", err)
 	}
 	return &g, nil
+}
+
+// extractJSON is the object in an agent's answer, without the prose or
+// code fence some agents put around it.
+func extractJSON(data []byte) []byte {
+	start, end := bytes.IndexByte(data, '{'), bytes.LastIndexByte(data, '}')
+	if start < 0 || end < start {
+		return data
+	}
+	return data[start : end+1]
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -23,9 +24,7 @@ type guideJob struct {
 	visited map[int]bool
 }
 
-func (a *App) guideKey() string {
-	return a.repo.lower() + "#" + strconv.Itoa(a.activeIssue) + "@" + a.detail.Issue.HeadOID
-}
+func (a *App) guideKey() string { return guideKey(a.repo, a.activeIssue, a.detail.Issue.HeadOID) }
 
 func (a *App) guideJob() *guideJob { return a.ws.guides[a.guideKey()] }
 
@@ -34,32 +33,39 @@ func (a *App) canWriteGuide() bool {
 	return a.kind == KindPRs && a.diffLoaded && len(a.diffPatches) > 0 && (job == nil || !job.loading)
 }
 
+// startGuide has the agent chosen in Settings write a guide, which is
+// kept for the next look.
 func (a *App) startGuide() {
 	if !a.canWriteGuide() {
 		return
 	}
 	key, issue, repo, patches := a.guideKey(), a.detail.Issue, a.repo, a.diffPatches
-	agent, err := findGuideAgent()
-	job := &guideJob{started: time.Now(), agent: agent.name, visited: map[int]bool{}}
+	agent, err := findGuideAgent(a.ws.guideAgent)
+	job := &guideJob{started: time.Now(), visited: map[int]bool{}}
 	a.ws.guides[key] = job
-	a.guideStop = 0
-	a.guideFiles = nil
+	a.guideStop, a.guideFiles = 0, nil
 	if err != nil {
 		job.err = err.Error()
 		return
 	}
 	digest, refs := guideDigest(issue, repo, patches)
-	job.loading, job.hunks = true, len(refs)
+	job.loading, job.agent, job.hunks = true, agent.Name(), len(refs)
 	a.ws.bg.Go(func() {
 		g, err := writeGuide(context.Background(), agent, digest, len(refs))
 		if err == nil {
 			g.resolve(refs, patches)
-			g.agent = agent.name
 			if len(g.Chapters) == 0 {
-				err = fmt.Errorf("%s's guide named none of the changes. Try again.", agent.name)
+				err = fmt.Errorf("%s's guide named none of the changes. Try again.", agent.Name())
 			}
 		}
+		var storeErr error
+		if err == nil && issue.HeadOID != "" {
+			storeErr = storeGuide(key, g)
+		}
 		a.post(func() {
+			if storeErr != nil {
+				a.ws.saveFailed("the guide", storeErr)
+			}
 			if a.ws.guides[key] != job {
 				return
 			}
@@ -73,10 +79,49 @@ func (a *App) startGuide() {
 	})
 }
 
+// loadGuide shows the guide kept for the pull request's head, which ghui
+// guide or an earlier look wrote, else has one written when write.
+func (a *App) loadGuide(write bool) {
+	key, head, patches := a.guideKey(), a.detail.Issue.HeadOID, a.diffPatches
+	if job := a.ws.guides[key]; job != nil && job.loading {
+		return
+	}
+	if head == "" || len(patches) == 0 {
+		if write {
+			a.startGuide()
+		}
+		return
+	}
+	job := &guideJob{loading: true, started: time.Now(), agent: "ghui", visited: map[int]bool{}}
+	a.ws.guides[key] = job
+	a.guideStop, a.guideFiles = 0, nil
+	a.ws.bg.Go(func() {
+		g, err := readGuide(key)
+		if g != nil {
+			g.place(patches)
+		}
+		a.post(func() {
+			if a.ws.guides[key] != job {
+				return
+			}
+			job.loading = false
+			switch {
+			case g != nil && len(g.Chapters) > 0:
+				job.guide = g
+			case write:
+				delete(a.ws.guides, key)
+				a.startGuide()
+			case err != nil:
+				job.err = "The saved guide could not be read: " + err.Error()
+			}
+		})
+	})
+}
+
 func (a *App) toggleGuide() {
 	a.guideShown = !a.guideShown
-	if a.guideShown && a.guideJob() == nil {
-		a.startGuide()
+	if job := a.guideJob(); a.guideShown && (job == nil || job.guide == nil && !job.loading) {
+		a.loadGuide(job == nil)
 	}
 }
 
@@ -105,17 +150,17 @@ func (a *App) showGuideStop(i int) {
 // viewer keeps its state.
 func (a *App) guideFile(ref hunkRef) *diffFile {
 	hide := a.ws.whitespace == 1
-	key := fmt.Sprintf("%s|%d|%v", ref.file, ref.hunk, hide)
+	key := fmt.Sprintf("%s|%d|%v", ref.File, ref.Hunk, hide)
 	if f := a.guideFiles[key]; f != nil {
 		return f
 	}
 	for _, p := range a.diffPatches {
 		name := either(p.NewName != "", p.NewName, p.OldName)
-		if name != ref.file || ref.hunk >= len(p.Hunks) {
+		if name != ref.File || ref.Hunk >= len(p.Hunks) {
 			continue
 		}
 		one := p
-		one.Hunks = p.Hunks[ref.hunk : ref.hunk+1]
+		one.Hunks = p.Hunks[ref.Hunk : ref.Hunk+1]
 		f := newShownDiffFile(one, hide)
 		f.key, f.view = a.diffKey(f.name), key
 		if a.guideFiles == nil {
@@ -165,7 +210,7 @@ func (a *App) guideSidebar(c *ui.Context, pal *palette) {
 			ui.Column(c).Padding(2, 10, 12).Gap(2).Children(func() {
 				ui.Column(c).Padding(4, 10, 10).Gap(4).Children(func() {
 					ui.Text(c, g.Title).FontSize(13.5).FontWeight(650)
-					ui.Text(c, g.Summary).FontSize(12.5).TextColor(pal.textMuted)
+					ui.Text(c, strings.ReplaceAll(g.Summary, "`", "")).FontSize(12.5).TextColor(pal.textMuted)
 				})
 				place := 0
 				for _, ch := range g.Chapters {
@@ -184,7 +229,9 @@ func (a *App) guideSidebar(c *ui.Context, pal *palette) {
 		})
 		ui.Row(c).Height(40).Shrink(0).Padding(0, 16, 4, 16).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.divider).Children(func() {
 			ui.Text(c, fmt.Sprintf("%d of %d read", len(job.visited), job.places())).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
-			ui.Text(c, "by "+g.agent).FontSize(12).TextColor(pal.textFaint)
+			if g.Agent != "" {
+				ui.Text(c, "by "+g.Agent).FontSize(12).TextColor(pal.textFaint)
+			}
 		})
 	})
 }
@@ -220,6 +267,10 @@ func (a *App) guideRow(c *ui.Context, pal *palette, i int, title string, mark ui
 
 func (a *App) guideView(c *ui.Context, pal *palette) {
 	job := a.guideJob()
+	if job == nil {
+		a.loadGuide(false)
+		job = a.guideJob()
+	}
 	switch {
 	case job == nil || job.guide == nil && !job.loading:
 		a.guideStart(c, pal, job)
@@ -227,6 +278,10 @@ func (a *App) guideView(c *ui.Context, pal *palette) {
 		c.After(time.Second)
 		ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 			ui.Spinner(c).Label("Writing the guide")
+			if job.agent == "ghui" {
+				ui.Text(c, "Looking for a saved guide…").FontSize(14).FontWeight(600)
+				return
+			}
 			ui.Text(c, fmt.Sprintf("%s is reading %s…", job.agent, plural(job.hunks, "change"))).FontSize(14).FontWeight(600)
 			ui.Text(c, fmt.Sprintf("%ds · usually under a minute", int(time.Since(job.started).Seconds()))).FontSize(12.5).TextColor(pal.textMuted).FontFeatures("tnum")
 		})
@@ -248,7 +303,9 @@ func (a *App) guideStart(c *ui.Context, pal *palette, job *guideJob) {
 				notice(c, job.err)
 			}
 			button(c, either(job != nil && job.err != "", "Try again", "Write a guide"), primaryButton, !a.canWriteGuide()).
-				Tooltip("Ask Claude Code, or else Codex, to write a guide of this pull request").OnClick(a.startGuide)
+				Tooltip("Ask " + a.guideAgentName() + " to write a guide of this pull request").OnClick(a.startGuide)
+			ui.Text(c, fmt.Sprintf("Or have your own agent write one: ghui guide %s#%d", a.repo, a.activeIssue)).
+				FontSize(12.5).TextColor(pal.textFaint).Font(codeFont).Selectable()
 		})
 	})
 }
@@ -264,7 +321,7 @@ func (a *App) guideStopView(c *ui.Context, pal *palette, job *guideJob) {
 	var title, summary, chapter, importance string
 	if a.guideStop < len(stops) {
 		s := stops[a.guideStop]
-		refs, title, summary, importance = s.refs, s.Title, s.Summary, s.Importance
+		refs, title, summary, importance = s.Refs, s.Title, s.Summary, s.Importance
 		place := 0
 		for _, ch := range g.Chapters {
 			if a.guideStop < place+len(ch.Stops) {
@@ -328,7 +385,7 @@ func (a *App) guideHunk(c *ui.Context, pal *palette, f *diffFile, ref hunkRef) {
 			if f.added+f.gone > 0 {
 				ui.Row(c).Padding(4, 9).Radius(14).Background(pal.chip).Shrink(0).Children(func() { lineCounts(c, f.added, f.gone, 12) })
 			}
-			i := a.fileIndex(ref.file)
+			i := a.fileIndex(ref.File)
 			iconButton(c, iconFile, "Show in Files").Disabled(i < 0).OnClick(func() {
 				a.guideShown = false
 				a.revealFile(i)
@@ -362,4 +419,14 @@ func (a *App) guideNav(c *ui.Context, pal *palette, job *guideJob) {
 			ui.Text(c, "That's every stop.").FontSize(13).TextColor(pal.textMuted)
 		}
 	})
+}
+
+// guideAgentName is the agent Settings choose, as the Write button says it.
+func (a *App) guideAgentName() string {
+	for _, k := range guideAgentKinds {
+		if k.id == a.ws.guideAgent {
+			return k.name
+		}
+	}
+	return "the first agent installed (Claude, Codex or Pi)"
 }

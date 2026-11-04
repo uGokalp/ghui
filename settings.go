@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -90,14 +91,13 @@ func (w *Workspace) removeKey(cmd *command, slot int) {
 // savePreferences keeps the general settings for the next launch, once
 // they change.
 func (w *Workspace) savePreferences() {
-	if w.saved == [3]int{w.density, w.diffLayout, w.whitespace} {
+	if w.saved == [3]int{w.density, w.diffLayout, w.whitespace} && w.savedAgent == w.guideAgent {
 		return
 	}
-	w.saved = [3]int{w.density, w.diffLayout, w.whitespace}
-	density, layout, whitespace := strconv.Itoa(w.density), strconv.Itoa(w.diffLayout), strconv.Itoa(w.whitespace)
-	w.prefSaves.run(w, func() error {
-		return storeSettings(map[string]string{"density": density, "diff_layout": layout, "diff_whitespace": whitespace})
-	})
+	w.saved, w.savedAgent = [3]int{w.density, w.diffLayout, w.whitespace}, w.guideAgent
+	values := map[string]string{"density": strconv.Itoa(w.density), "diff_layout": strconv.Itoa(w.diffLayout),
+		"diff_whitespace": strconv.Itoa(w.whitespace), "guide_agent": w.guideAgent}
+	w.prefSaves.run(w, func() error { return storeSettings(values) })
 }
 
 func (w *Workspace) applySettings(saved map[string]string) {
@@ -113,7 +113,10 @@ func (w *Workspace) applySettings(saved map[string]string) {
 	if n, err := strconv.Atoi(saved["diff_whitespace"]); err == nil {
 		w.whitespace = min(max(n, 0), 1)
 	}
-	w.saved = [3]int{w.density, w.diffLayout, w.whitespace}
+	if id := saved["guide_agent"]; slices.Contains(guideAgentIDs(), id) {
+		w.guideAgent = id
+	}
+	w.saved, w.savedAgent = [3]int{w.density, w.diffLayout, w.whitespace}, w.guideAgent
 }
 
 // ---- The view ----
@@ -347,8 +350,11 @@ func (a *App) generalSettings(c *ui.Context, pal *palette) {
 			settingRow(c, pal, "Diff layout", "Show changes one over the other, or side by side"+a.hint("files.layout")+".", true, func() {
 				a.layoutControl(c, "set_layout")
 			})
-			settingRow(c, pal, "Whitespace", "Show or hide lines whose only change is whitespace"+a.hint("files.whitespace")+".", false, func() {
+			settingRow(c, pal, "Whitespace", "Show or hide lines whose only change is whitespace"+a.hint("files.whitespace")+".", true, func() {
 				a.whitespaceControl(c, "set_whitespace")
+			})
+			settingRow(c, pal, "Guide agent", "The coding agent's CLI that writes guided reviews; Automatic uses the first installed.", false, func() {
+				a.guideAgentControl(c)
 			})
 		})
 	})
@@ -365,5 +371,21 @@ func settingRow(c *ui.Context, pal *palette, title, detail string, divider bool,
 			ui.Text(c, detail).FontSize(12).TextColor(pal.textMuted)
 		})
 		control()
+	})
+}
+
+func (a *App) guideAgentControl(c *ui.Context) {
+	ids := append([]string{""}, guideAgentIDs()...)
+	names := []string{"Automatic"}
+	for _, k := range guideAgentKinds {
+		names = append(names, k.name)
+	}
+	chosen := max(slices.Index(ids, a.ws.guideAgent), 0)
+	widths := make([]float32, len(names))
+	for i := range widths {
+		widths[i] = either(i == 0, float32(88), 62)
+	}
+	tabs(c, "guide_agent", &chosen, "Guide agent", widths, names, func(i int) { a.ws.guideAgent = ids[i] }, func(i int, on bool) {
+		tabLabel(c, names[i], on)
 	})
 }

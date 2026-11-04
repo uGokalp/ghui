@@ -65,9 +65,15 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   assignments, mentions, its open pull requests), one GraphQL search,
   shared by every tab and shown in place of a tab's list.
 - `guide.go`, `guide_view.go`: guided review, after codiff's walkthroughs:
-  a digest of the diff with hunk aliases goes to the `claude` CLI (else
-  `codex`), run with no tools in an empty directory; its chapters of stops
-  map back to hunks, the rest are other changes.
+  a digest of the diff with hunk aliases goes to an agent; its chapters of
+  stops map back to hunks, the rest are other changes. Guides are kept in
+  SQLite by pull request and head commit.
+- `guide_agents.go`: the agents that write guides, one `guideAgent` each
+  (Claude, Codex, Pi), run with no tools, plugins or rules in an empty
+  directory. Add an agent by adding a `guideAgentKind`.
+- `guide_cli.go`: `ghui guide PR` prints the brief for an agent the user
+  runs, `--file` saves what it wrote, `--agent` has one of ours write it;
+  `ghui://github.com/o/r/pull/N/guide` opens it.
 - `pr.go`: what pull requests show beyond issues: GitHub-style labels, the
   author's association, the review's verdict, CI state, the branch line
   under the title and the merge box under the conversation (review,

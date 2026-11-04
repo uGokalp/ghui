@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS recent_repositories (key TEXT PRIMARY KEY, name TEXT,
 CREATE TABLE IF NOT EXISTS window_tabs (position INTEGER PRIMARY KEY, name TEXT, kind TEXT, active INTEGER);
 CREATE TABLE IF NOT EXISTS favorite_repositories (position INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS guides (key TEXT PRIMARY KEY, guide TEXT, written INTEGER);
 CREATE INDEX IF NOT EXISTS issues_created ON issues(repository, state, listed, created_at);
 CREATE INDEX IF NOT EXISTS issues_updated ON issues(repository, state, listed, updated_at);`
 
@@ -365,4 +366,38 @@ type ChatgptReview struct {
 	Key             string
 	PRURL           string
 	ConversationURL string
+}
+
+// storeGuide keeps a pull request's guide, by guideKey, for ghui guide's
+// and the app's next look.
+func storeGuide(key string, g *guide) error {
+	data, err := json.Marshal(g)
+	if err != nil {
+		return err
+	}
+	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
+		_, err := db.Execute(ctx, `INSERT OR REPLACE INTO guides (key, guide, written) VALUES (?, ?, ?)`, key, string(data), time.Now().UnixMilli())
+		return err
+	})
+}
+
+func readGuide(key string) (*guide, error) {
+	db, err := database()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(context.Background(), `SELECT guide FROM guides WHERE key = ?`, key)
+	if err != nil || len(rows.Values) == 0 {
+		return nil, err
+	}
+	var g guide
+	if err := json.Unmarshal([]byte(str(rows.Values[0][0])), &g); err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
+
+// guideKey names a pull request's guide at a head commit.
+func guideKey(repo Repository, number int, head string) string {
+	return repo.lower() + "#" + itoa(number) + "@" + head
 }

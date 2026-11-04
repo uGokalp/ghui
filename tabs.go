@@ -65,8 +65,11 @@ type Workspace struct {
 	avatars map[string]*ui.Bitmap
 
 	inbox inboxState
-	// guides are the pull requests' guides, by repository, number and head.
-	guides map[string]*guideJob
+	// guides are the pull requests' guides, by guideKey; guideAgent is
+	// the agent writing them, the first installed when empty.
+	guides     map[string]*guideJob
+	guideAgent string
+	savedAgent string
 }
 
 func newWorkspace() *Workspace {

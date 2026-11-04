@@ -15,6 +15,8 @@ type GithubDestination struct {
 	Number      int
 	NeedsLookup bool
 	Diff        bool
+	// Guide opens the pull request's guide, in place of its files.
+	Guide bool
 }
 
 func parseIssueNumber(s string) (int, bool) {
@@ -75,10 +77,11 @@ func parseGithubDestination(target string) (GithubDestination, error) {
 	if !ok {
 		return GithubDestination{}, errors.New("Invalid GitHub issue or pull request number.")
 	}
-	if parts[2] == "pulls" || len(parts) > 5 || (len(parts) == 5 && (kind != KindPRs || parts[4] != "files")) {
+	guide := len(parts) == 5 && parts[4] == "guide" && u.Scheme == "ghui"
+	if parts[2] == "pulls" || len(parts) > 5 || (len(parts) == 5 && (kind != KindPRs || parts[4] != "files" && !guide)) {
 		return GithubDestination{}, errors.New("This GitHub page is not supported by ghui.")
 	}
-	return GithubDestination{Repo: repo, Kind: kind, Number: number, NeedsLookup: kind == KindIssues, Diff: len(parts) == 5}, nil
+	return GithubDestination{Repo: repo, Kind: kind, Number: number, NeedsLookup: kind == KindIssues, Diff: len(parts) == 5, Guide: guide}, nil
 }
 
 type DiscussionReference struct {
