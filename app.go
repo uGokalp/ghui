@@ -1,12 +1,10 @@
 package main
 
 import (
-	"context"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -116,8 +114,7 @@ type App struct {
 	listReceived bool
 	listCached   bool
 	listCache    map[string]IssuePage
-	listCancel   context.CancelFunc
-	generation   int
+	reads        tabReads
 	hasNext      bool
 	cursor       string
 	err          string
@@ -135,9 +132,7 @@ type App struct {
 	detailCommentsLoaded  bool
 	detailCache           map[int]CachedDetail
 	detailCacheOrder      []int
-	detailCancel          context.CancelFunc
 	detailError           string
-	detailGeneration      int
 	detailList            ui.ListState
 	jumpToComments        bool
 
@@ -167,15 +162,11 @@ type App struct {
 	diffVersion       int
 	diffCache         diffLayout
 	diffError         string
-	diffGeneration    int
-	diffCancel        context.CancelFunc
 	pendingURLDiff    bool
 
-	referenceGeneration int
-	referenceLoading    bool
-	referenceNumber     int
-	referenceError      string
-	referenceCancel     context.CancelFunc
+	referenceLoading bool
+	referenceNumber  int
+	referenceError   string
 
 	closeOp   writeOp
 	closePROp writeOp
@@ -189,10 +180,8 @@ type App struct {
 	mergeInfos       map[int]MergeInfo
 	mergeInfoPending map[int]bool
 	mergeInfoFailed  map[int]bool
-	// mergeInfoGeneration drops lookups begun before a repository switch.
-	mergeInfoGeneration int
-	mergeInfoCtx        context.Context
-	mergeInfoCancel     context.CancelFunc
+	// mergeInfoRead is shared by the lookups running together.
+	mergeInfoRead readToken
 
 	stopCILoading    bool
 	stopCIGeneration int
@@ -200,9 +189,6 @@ type App struct {
 	ciInProgress     int
 	ciQueued         int
 	ciCountsKnown    bool
-	// ciPolls numbers the CI count reads, so a slower, older one cannot land last.
-	ciPolls       atomic.Int64
-	ciPollApplied int64
 
 	commentDrafts    map[int]string
 	repositoryDrafts map[string]map[int]string
@@ -309,16 +295,6 @@ func (a *App) clearDetailCache() {
 	a.detailCacheOrder = a.detailCacheOrder[:0]
 }
 
-func newCancel() (context.Context, context.CancelFunc) {
-	return context.WithCancel(context.Background())
-}
-
-func stop(cancel context.CancelFunc) {
-	if cancel != nil {
-		cancel()
-	}
-}
-
 // ---- List ----
 
 func (a *App) startFetch(appendPage bool) {
@@ -330,10 +306,7 @@ func (a *App) startFetch(appendPage bool) {
 }
 
 func (a *App) beginFetch(appendPage bool) FetchRequest {
-	stop(a.listCancel)
-	ctx, cancel := newCancel()
-	a.listCancel = cancel
-	a.generation++
+	read := a.reads.list.begin()
 	a.loading = true
 	a.listReceived = false
 	a.listCached = !appendPage && len(a.issues) > 0
@@ -351,8 +324,8 @@ func (a *App) beginFetch(appendPage bool) FetchRequest {
 			}
 		}
 	}
-	r := FetchRequest{Kind: a.kind, Generation: a.generation, Repo: a.repo, State: a.state, Sort: a.sort,
-		Append: appendPage, UseCache: !appendPage && len(a.issues) == 0, RefreshThrough: refreshThrough, ctx: ctx}
+	r := FetchRequest{Kind: a.kind, Repo: a.repo, State: a.state, Sort: a.sort,
+		Append: appendPage, UseCache: !appendPage && len(a.issues) == 0, RefreshThrough: refreshThrough, read: read}
 	if appendPage {
 		r.Cursor = a.cursor
 	}
@@ -360,8 +333,7 @@ func (a *App) beginFetch(appendPage bool) FetchRequest {
 }
 
 func (a *App) applyResult(result FetchResult) {
-	// A tab change can supersede a request still in flight; sorting stays local.
-	if result.Request.Generation != a.generation || result.Request.Kind != a.kind {
+	if !a.reads.list.accepts(result.Request.read) {
 		return
 	}
 	a.loading = !result.Done && result.Err == ""
@@ -446,8 +418,7 @@ func (a *App) changeKind(kind ItemKind) {
 	if a.loadedState != "" {
 		a.listCache[a.listKey()] = a.currentPage()
 	}
-	stop(a.listCancel)
-	a.generation++
+	a.reads.list.cancel()
 	a.closeIssue()
 	a.kind = kind
 	if a.ws.current() == a {
@@ -623,8 +594,7 @@ func (a *App) openIssue(number int) {
 		a.dropDiff()
 	}
 	a.closeDiff()
-	a.cancelReference()
-	stop(a.detailCancel)
+	a.stopDetail()
 	a.activeIssue = number
 	a.checksExpanded = false
 	a.detailLoaded, a.detailCommentsLoaded = false, false
@@ -648,10 +618,14 @@ func (a *App) openIssue(number int) {
 func (a *App) closeIssue() {
 	a.pendingURLDiff = false
 	a.closeDiff()
-	a.cancelReference()
-	stop(a.detailCancel)
+	a.stopDetail()
 	a.activeIssue = 0
-	a.detailGeneration++
+}
+
+// stopDetail drops the open item's reads, with any reference looked up from it.
+func (a *App) stopDetail() {
+	a.cancelReference()
+	a.reads.detail.cancel()
 	a.detailLoading, a.detailBodyLoading, a.detailCommentsLoading = false, false, false
 }
 
@@ -668,15 +642,12 @@ func (a *App) startDetailFetch(appendPage bool) {
 
 func (a *App) beginDetailFetch(appendPage bool) DetailRequest {
 	a.cancelReference()
-	stop(a.detailCancel)
-	ctx, cancel := newCancel()
-	a.detailCancel = cancel
-	a.detailGeneration++
+	read := a.reads.detail.begin()
 	a.detailLoading = true
 	a.detailBodyLoading = !appendPage
 	a.detailCommentsLoading = true
 	a.detailError = ""
-	r := DetailRequest{Kind: a.kind, Generation: a.detailGeneration, Repo: a.repo, Number: a.activeIssue, Append: appendPage, ctx: ctx}
+	r := DetailRequest{Kind: a.kind, Repo: a.repo, Number: a.activeIssue, Append: appendPage, read: read}
 	if appendPage {
 		r.Cursor = a.detail.Cursor
 	}
@@ -684,7 +655,7 @@ func (a *App) beginDetailFetch(appendPage bool) DetailRequest {
 }
 
 func (a *App) applyDetailResult(result DetailResult) {
-	if result.Request.Generation != a.detailGeneration || result.Request.Number != a.activeIssue || result.Request.Kind != a.kind {
+	if !a.reads.detail.accepts(result.Request.read) {
 		return
 	}
 	if result.Part == PartBody && !result.Cached {
@@ -715,7 +686,7 @@ func (a *App) applyDetailResult(result DetailResult) {
 		for _, c := range a.detail.Comments {
 			if c.Posted == 0 {
 				loaded = append(loaded, c)
-			} else if !complete || result.Request.Generation <= c.Posted {
+			} else if !complete || result.Request.read.generation <= c.Posted {
 				posted = append(posted, c)
 			}
 		}
@@ -756,8 +727,7 @@ func (a *App) applyDetailResult(result DetailResult) {
 // ---- References and URLs ----
 
 func (a *App) cancelReference() {
-	stop(a.referenceCancel)
-	a.referenceGeneration++
+	a.reads.reference.cancel()
 	a.referenceLoading = false
 	a.referenceError = ""
 }
@@ -783,18 +753,16 @@ func (a *App) knownReferenceKind(number int) (ItemKind, bool) {
 
 func (a *App) lookUpReference(number int) {
 	a.cancelReference()
-	ctx, cancel := newCancel()
-	a.referenceCancel = cancel
+	read, repo := a.reads.reference.begin(), a.repo
 	a.referenceLoading = true
 	a.referenceNumber = number
-	generation, detailGeneration, repo := a.referenceGeneration, a.detailGeneration, a.repo
 	a.spawn(func() {
-		kind, err := resolveReference(ctx, repo, number)
-		if cancelled(ctx) {
+		kind, err := resolveReference(read.ctx, repo, number)
+		if cancelled(read.ctx) {
 			return
 		}
 		a.post(func() {
-			if !a.referenceLoading || generation != a.referenceGeneration || detailGeneration != a.detailGeneration {
+			if !a.reads.reference.accepts(read) {
 				return
 			}
 			a.referenceLoading = false
@@ -850,8 +818,7 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.repositoryDrafts[a.repo.lower()] = a.commentDrafts
 	a.closeIssue()
 	a.dropDiff()
-	stop(a.listCancel)
-	a.generation++
+	a.reads.cancel()
 	a.repo = repo
 	a.loadedState = ""
 	clear(a.listCache)
@@ -876,8 +843,8 @@ func (a *App) changeRepository(repo Repository) bool {
 		a.win.SetTitle("GitHub · " + repo.String())
 	}
 	clear(a.openCounts)
-	a.spawn(func() { a.pollCICountsOnce(repo) })
-	a.spawn(func() { a.loadOpenCounts(repo) })
+	a.startCICounts()
+	a.startOpenCounts()
 	return true
 }
 
@@ -1016,16 +983,13 @@ func (a *App) applyClosed(result Issue, storageError string) {
 	if a.kind != kind {
 		return
 	}
-	stop(a.listCancel)
-	a.generation++
+	a.reads.list.cancel()
 	a.loading = false
 	page := closedIssuePage(IssuePage{Issues: a.issues, OpenCount: a.openCount, ClosedCount: a.closedCount}, issue, a.state, a.sort)
 	a.issues, a.openCount, a.closedCount = page.Issues, page.OpenCount, page.ClosedCount
 	delete(a.selected, number)
 	if a.activeIssue == number {
-		stop(a.detailCancel)
-		a.detailGeneration++
-		a.detailLoading, a.detailBodyLoading, a.detailCommentsLoading = false, false, false
+		a.stopDetail()
 		a.detail.Issue = issueWithClosure(a.detail.Issue, result)
 	}
 	a.startFetch(false)
@@ -1103,12 +1067,14 @@ func (a *App) startMergeInfoFetches() {
 			continue
 		}
 		a.mergeInfoPending[number] = true
-		repo, generation := a.repo, a.mergeInfoGeneration
-		ctx, _ := a.mergeInfoContext()
+		if !a.reads.mergeInfo.accepts(a.mergeInfoRead) {
+			a.mergeInfoRead = a.reads.mergeInfo.begin()
+		}
+		read, repo := a.mergeInfoRead, a.repo
 		a.spawn(func() {
-			info, err := fetchMergeInfo(ctx, repo, number)
+			info, err := fetchMergeInfo(read.ctx, repo, number)
 			a.post(func() {
-				if generation != a.mergeInfoGeneration {
+				if !a.reads.mergeInfo.accepts(read) {
 					return
 				}
 				delete(a.mergeInfoPending, number)
@@ -1123,18 +1089,9 @@ func (a *App) startMergeInfoFetches() {
 	}
 }
 
-func (a *App) mergeInfoContext() (context.Context, context.CancelFunc) {
-	if a.mergeInfoCtx == nil {
-		a.mergeInfoCtx, a.mergeInfoCancel = newCancel()
-	}
-	return a.mergeInfoCtx, a.mergeInfoCancel
-}
-
 // resetMergeInfos forgets the merge states and stops their lookups.
 func (a *App) resetMergeInfos() {
-	stop(a.mergeInfoCancel)
-	a.mergeInfoCtx, a.mergeInfoCancel = nil, nil
-	a.mergeInfoGeneration++
+	a.reads.mergeInfo.cancel()
 	clear(a.mergeInfos)
 	clear(a.mergeInfoPending)
 	clear(a.mergeInfoFailed)
@@ -1195,14 +1152,11 @@ func (a *App) applyReady(ready Issue, storageError string) {
 		return
 	}
 	// Reads started before this write must not restore the draft status.
-	stop(a.listCancel)
-	a.generation++
+	a.reads.list.cancel()
 	a.loading = false
 	a.issues = readyPage(a.issues, ready, a.sort)
 	if a.activeIssue == ready.Number {
-		stop(a.detailCancel)
-		a.detailGeneration++
-		a.detailLoading, a.detailBodyLoading, a.detailCommentsLoading = false, false, false
+		a.stopDetail()
 		a.detail.Issue = issueMarkedReady(a.detail.Issue, ready)
 	}
 	a.startFetch(false)
@@ -1250,7 +1204,7 @@ func (a *App) applyComment(kind ItemKind, number int, body string, comment Comme
 		delete(a.commentDrafts, number)
 	}
 	// Reads that began before now may not include the comment yet.
-	comment.Posted = a.detailGeneration
+	comment.Posted = a.reads.detail.generation
 	if cached, ok := a.detailCache[number]; ok && cached.Detail.Issue.Kind == kind {
 		cached.Detail = detailWithComment(cached.Detail, comment)
 		a.detailCache[number] = cached
@@ -1285,31 +1239,28 @@ func (a *App) startStopCI() {
 			}
 			a.stopCILoading = false
 			a.stopCIMessage = stopCISummary(result)
-			current := a.repo
-			a.spawn(func() { a.pollCICountsOnce(current) })
+			a.startCICounts()
 		})
 	})
 }
 
-func (a *App) pollCICountsOnce(repo Repository) {
-	poll := a.ciPolls.Add(1)
-	inProgress, queued, err := fetchCICounts(repo)
-	a.post(func() {
-		if repo != a.repo || poll < a.ciPollApplied {
-			return
-		}
-		a.ciPollApplied = poll
-		a.ciCountsKnown = err == nil
-		if err == nil {
-			a.ciInProgress, a.ciQueued = inProgress, queued
-		}
+func (a *App) startCICounts() {
+	if a.closed {
+		return
+	}
+	read, repo := a.reads.ciCounts.begin(), a.repo
+	a.spawn(func() {
+		inProgress, queued, err := fetchCICounts(read.ctx, repo)
+		a.post(func() {
+			if !a.reads.ciCounts.accepts(read) {
+				return
+			}
+			a.ciCountsKnown = err == nil
+			if err == nil {
+				a.ciInProgress, a.ciQueued = inProgress, queued
+			}
+		})
 	})
-}
-
-func (a *App) repoSnapshot() Repository {
-	result := make(chan Repository, 1)
-	mygo.RunOnMain(func() { result <- a.repo })
-	return <-result
 }
 
 func (a *App) ciCountsLabel() string {

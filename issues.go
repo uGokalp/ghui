@@ -279,7 +279,6 @@ func (n gqlIssue) issue() (Issue, error) {
 
 type FetchRequest struct {
 	Kind           ItemKind
-	Generation     int
 	Repo           Repository
 	State          string
 	Sort           string
@@ -288,7 +287,7 @@ type FetchRequest struct {
 	Limit          int
 	UseCache       bool
 	RefreshThrough Issue
-	ctx            context.Context
+	read           readToken
 }
 
 type FetchResult struct {
@@ -367,7 +366,7 @@ func decodePage(source string) (IssuePage, error) {
 }
 
 func fetchIssues(r FetchRequest) (IssuePage, error) {
-	out, err := runGH(r.ctx, listArgs(r, "")...)
+	out, err := runGH(r.read.ctx, listArgs(r, "")...)
 	if err != nil {
 		return IssuePage{}, err
 	}
@@ -381,7 +380,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 	if !r.Append {
 		started := time.Now()
 		if cached, ok := readIssueCache(r); ok {
-			if cancelled(r.ctx) {
+			if cancelled(r.read.ctx) {
 				return
 			}
 			for _, issue := range cached.Issues {
@@ -396,7 +395,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 		}
 	}
 	fail := func(err error) {
-		if !cancelled(r.ctx) {
+		if !cancelled(r.read.ctx) {
 			emit(FetchResult{Request: r, Err: err.Error(), Done: true})
 		}
 	}
@@ -409,7 +408,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 	defer recentRead.Wait()
 	if r.Kind == KindPRs && r.State == "CLOSED" && !r.Append {
 		recentRead.Go(func() {
-			out, err := runGH(r.ctx, recentClosedPRArgs(r)...)
+			out, err := runGH(r.read.ctx, recentClosedPRArgs(r)...)
 			if err == nil {
 				var page IssuePage
 				page, err = decodePage(out)
@@ -422,7 +421,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 	var loaded IssuePage
 	remaining := pageSize
 	for {
-		if cancelled(r.ctx) {
+		if cancelled(r.read.ctx) {
 			return
 		}
 		limit := pageSize
@@ -439,7 +438,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 			fail(err)
 			return
 		}
-		if cancelled(r.ctx) {
+		if cancelled(r.read.ctx) {
 			return
 		}
 		profile("issues ("+strconv.Itoa(len(page.Issues))+")", started)
@@ -467,7 +466,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 			storageError = err.Error()
 			stored = loaded
 		}
-		if cancelled(r.ctx) {
+		if cancelled(r.read.ctx) {
 			return
 		}
 		recentRead.Wait()

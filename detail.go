@@ -185,14 +185,13 @@ const (
 )
 
 type DetailRequest struct {
-	Kind       ItemKind
-	Generation int
-	Repo       Repository
-	Number     int
-	Cursor     string
-	Append     bool
-	Limit      int
-	ctx        context.Context
+	Kind   ItemKind
+	Repo   Repository
+	Number int
+	Cursor string
+	Append bool
+	Limit  int
+	read   readToken
 }
 
 type DetailResult struct {
@@ -511,7 +510,7 @@ func mergeComments(first, second []Comment) []Comment {
 }
 
 func fetchDetailPart(r DetailRequest, part DetailPart) (IssueDetail, error) {
-	out, err := runGH(r.ctx, detailArgs(r, part)...)
+	out, err := runGH(r.read.ctx, detailArgs(r, part)...)
 	if err != nil {
 		return IssueDetail{}, err
 	}
@@ -520,7 +519,7 @@ func fetchDetailPart(r DetailRequest, part DetailPart) (IssueDetail, error) {
 		return IssueDetail{}, err
 	}
 	if r.Kind == KindPRs && part == PartComments {
-		return fetchReviewComments(r.ctx, detail)
+		return fetchReviewComments(r.read.ctx, detail)
 	}
 	return detail, nil
 }
@@ -530,7 +529,7 @@ func fetchDetailPart(r DetailRequest, part DetailPart) (IssueDetail, error) {
 func fetchDetail(r DetailRequest, emit func(DetailResult)) {
 	var body sync.WaitGroup
 	if !r.Append {
-		if issue, ok := readIssueBody(r); ok && !cancelled(r.ctx) {
+		if issue, ok := readIssueBody(r); ok && !cancelled(r.read.ctx) {
 			emit(DetailResult{Request: r, Part: PartBody, Detail: IssueDetail{Issue: issue}, Cached: true, Done: true})
 		}
 		body.Go(func() { fetchBody(r, emit) })
@@ -543,12 +542,12 @@ func fetchBody(r DetailRequest, emit func(DetailResult)) {
 	started := time.Now()
 	detail, err := fetchDetailPart(r, PartBody)
 	if err != nil {
-		if !cancelled(r.ctx) {
+		if !cancelled(r.read.ctx) {
 			emit(DetailResult{Request: r, Part: PartBody, Err: err.Error(), Done: true})
 		}
 		return
 	}
-	if cancelled(r.ctx) {
+	if cancelled(r.read.ctx) {
 		return
 	}
 	profile("issue description", started)
@@ -564,7 +563,7 @@ func fetchCommentPages(r DetailRequest, emit func(DetailResult)) {
 	remaining := pageSize
 	var loaded IssueDetail
 	for remaining > 0 {
-		if cancelled(r.ctx) {
+		if cancelled(r.read.ctx) {
 			return
 		}
 		limit := firstCommentBatch
@@ -576,12 +575,12 @@ func fetchCommentPages(r DetailRequest, emit func(DetailResult)) {
 		started := time.Now()
 		page, err := fetchDetailPart(batch, PartComments)
 		if err != nil {
-			if !cancelled(r.ctx) {
+			if !cancelled(r.read.ctx) {
 				emit(DetailResult{Request: r, Part: PartComments, Err: err.Error(), Done: true})
 			}
 			return
 		}
-		if cancelled(r.ctx) {
+		if cancelled(r.read.ctx) {
 			return
 		}
 		profile(fmt.Sprintf("comments (%d)", len(page.Comments)), started)

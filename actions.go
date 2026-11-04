@@ -633,14 +633,14 @@ func ciCountArgs(repo Repository, status string) ([]string, error) {
 	return []string{"api", fmt.Sprintf("/repos/%s/actions/runs?status=%s&per_page=1&exclude_pull_requests=true", repo, status), "-q", ".total_count"}, nil
 }
 
-func fetchCICounts(repo Repository) (inProgress, queued int, err error) {
+func fetchCICounts(ctx context.Context, repo Repository) (inProgress, queued int, err error) {
 	counts := [2]int{}
 	for i, status := range []string{"in_progress", "queued"} {
 		args, err := ciCountArgs(repo, status)
 		if err != nil {
 			return 0, 0, err
 		}
-		out, err := runGH(context.Background(), args...)
+		out, err := runGH(ctx, args...)
 		if err != nil {
 			return 0, 0, err
 		}

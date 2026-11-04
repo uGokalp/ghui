@@ -21,8 +21,8 @@ const openCountsQuery = `query OpenCounts($owner: String!, $name: String!) {
   }
 }`
 
-func fetchOpenCounts(repo Repository) (issues, prs int, err error) {
-	out, err := runGH(context.Background(), graphqlArgs(openCountsQuery, "-f", "owner="+repo.Owner, "-f", "name="+repo.Name)...)
+func fetchOpenCounts(ctx context.Context, repo Repository) (issues, prs int, err error) {
+	out, err := runGH(ctx, graphqlArgs(openCountsQuery, "-f", "owner="+repo.Owner, "-f", "name="+repo.Name)...)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -41,15 +41,21 @@ func fetchOpenCounts(repo Repository) (issues, prs int, err error) {
 	return data.Repository.Issues.TotalCount, data.Repository.PullRequests.TotalCount, nil
 }
 
-func (a *App) loadOpenCounts(repo Repository) {
-	issues, prs, err := fetchOpenCounts(repo)
-	if err != nil {
+func (a *App) startOpenCounts() {
+	if a.closed {
 		return
 	}
-	a.post(func() {
-		if repo == a.repo {
-			a.openCounts[KindIssues], a.openCounts[KindPRs] = issues, prs
+	read, repo := a.reads.openCounts.begin(), a.repo
+	a.spawn(func() {
+		issues, prs, err := fetchOpenCounts(read.ctx, repo)
+		if err != nil {
+			return
 		}
+		a.post(func() {
+			if a.reads.openCounts.accepts(read) {
+				a.openCounts[KindIssues], a.openCounts[KindPRs] = issues, prs
+			}
+		})
 	})
 }
 

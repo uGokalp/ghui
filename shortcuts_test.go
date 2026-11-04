@@ -170,11 +170,11 @@ func TestRecordShortcutInSettings(t *testing.T) {
 	}
 	a.loading = false
 	tt.Frame()
-	generation := a.generation
+	generation := a.reads.list.generation
 	tt.Key(ui.Cmd, ui.KeyT)
 	tt.Frame()
-	if a.generation == generation || a.pal.open {
-		t.Errorf("⌘T should now refresh, not open a tab: generation %d→%d, palette %v", generation, a.generation, a.pal.open)
+	if a.reads.list.generation == generation || a.pal.open {
+		t.Errorf("⌘T should now refresh, not open a tab: generation %d→%d, palette %v", generation, a.reads.list.generation, a.pal.open)
 	}
 
 	for _, fn := range q.take() {

@@ -957,9 +957,9 @@ func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
 	if !other.closed {
 		t.Fatal("a closed tab should be marked closed")
 	}
-	generation := other.generation
+	generation := other.reads.list.generation
 	other.startFetch(false)
-	if other.generation != generation || other.loading {
+	if other.reads.list.generation != generation || other.loading {
 		t.Error("a closed tab should not start reads")
 	}
 	again := w.show(Repository{"vlang", "ui"}, KindIssues)

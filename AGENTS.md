@@ -28,6 +28,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 - `app.go`: `App`, all state and its transitions (lists, detail, writes,
   references, CI, ChatGPT review). Only the main thread touches it.
 - `issues.go`, `detail.go`: GraphQL queries and decoding, progressive fetches.
+- `reads.go`: the read slot: one per kind of read in a tab. Beginning a read
+  cancels the one before; results carry its token and stale ones are dropped.
+  `App.reads.cancel()` stops every read, as a tab retires or switches repository.
 - `actions.go`: writes (close, merge, ready, comment), diff, CI runs.
 - `store.go`: the SQLite cache (MyGo's sqlite plugin, no cgo).
 - `links.go`: GitHub URL parsing and Markdown reference linking.

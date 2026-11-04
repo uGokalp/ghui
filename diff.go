@@ -206,23 +206,19 @@ func (a *App) startDiffFetch() {
 		a.diffChanged()
 	}
 	a.diffFor = a.activeIssue
-	stop(a.diffCancel)
-	ctx, cancel := newCancel()
-	a.diffCancel = cancel
-	a.diffGeneration++
+	read, repo, number := a.reads.diff.begin(), a.repo, a.activeIssue
 	a.diffVisible, a.diffLoading, a.diffError = true, true, ""
-	generation, repo, number := a.diffGeneration, a.repo, a.activeIssue
 	a.spawn(func() {
-		text, err := fetchPullRequestDiff(ctx, repo, number)
+		text, err := fetchPullRequestDiff(read.ctx, repo, number)
 		var files []editor.FilePatch
 		if err == nil {
 			files, err = editor.ParsePatch(text)
 		}
-		if cancelled(ctx) {
+		if cancelled(read.ctx) {
 			return
 		}
 		a.post(func() {
-			if !a.diffLoading || generation != a.diffGeneration || number != a.activeIssue || repo != a.repo {
+			if !a.reads.diff.accepts(read) {
 				return
 			}
 			a.diffLoading = false
@@ -273,8 +269,7 @@ func (a *App) closeDiff() {
 
 // dropDiff forgets the diff, as another pull request opens.
 func (a *App) dropDiff() {
-	stop(a.diffCancel)
-	a.diffGeneration++
+	a.reads.diff.cancel()
 	a.diffVisible, a.diffLoading, a.diffFor = false, false, 0
 }
 

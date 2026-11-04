@@ -305,7 +305,7 @@ func readIssueCache(r FetchRequest) (IssuePage, bool) {
 }
 
 func storeIssuePage(r FetchRequest, page IssuePage, complete bool) (IssuePage, error) {
-	if noCache() || cancelled(r.ctx) {
+	if noCache() || cancelled(r.read.ctx) {
 		return page, nil
 	}
 	if err := withTransaction(func(ctx context.Context, db *sqlite.DB) error { return savePage(ctx, db, r, page, complete) }); err != nil {
@@ -316,7 +316,7 @@ func storeIssuePage(r FetchRequest, page IssuePage, complete bool) (IssuePage, e
 }
 
 func storeIssueBody(r DetailRequest, issue Issue) error {
-	if noCache() || cancelled(r.ctx) {
+	if noCache() || cancelled(r.read.ctx) {
 		return nil
 	}
 	return withTransaction(func(ctx context.Context, db *sqlite.DB) error { return saveIssue(ctx, db, r.Repo, issue, true) })

@@ -117,8 +117,7 @@ func (w *Workspace) activate(i int) {
 	w.active, w.shown = i, a
 	a.begin()
 	if changed && w.win != nil {
-		repo := a.repo
-		a.spawn(func() { a.pollCICountsOnce(repo) })
+		a.startCICounts()
 	}
 	a.rememberRepository(a.repo)
 	if w.win != nil {
@@ -229,10 +228,11 @@ func (w *Workspace) pollCICounts() {
 		if missed {
 			return
 		}
-		result := make(chan *App, 1)
-		mygo.RunOnMain(func() { result <- w.current() })
-		a := <-result
-		a.pollCICountsOnce(a.repoSnapshot())
+		mygo.RunOnMain(func() {
+			if a := w.current(); a != nil {
+				a.startCICounts()
+			}
+		})
 	}
 	// The first read is activate's, as the first tab shows.
 	for {
@@ -443,8 +443,7 @@ func (a *App) begin() {
 	}
 	a.begun = true
 	a.startFetch(false)
-	repo := a.repo
-	a.spawn(func() { a.loadOpenCounts(repo) })
+	a.startOpenCounts()
 }
 
 // retire closes a tab: its reads stop and none start, its drafts stay for
@@ -452,13 +451,7 @@ func (a *App) begin() {
 func (a *App) retire() {
 	a.closed, a.loading = true, false
 	a.repositoryDrafts[a.repo.lower()] = a.commentDrafts
-	a.generation++
-	a.detailGeneration++
-	a.diffGeneration++
-	a.referenceGeneration++
-	for _, cancel := range []context.CancelFunc{a.listCancel, a.detailCancel, a.diffCancel, a.referenceCancel, a.mergeInfoCancel} {
-		stop(cancel)
-	}
+	a.reads.cancel()
 }
 
 // tabsKey names the repositories open in tabs, for the palette's cache.
