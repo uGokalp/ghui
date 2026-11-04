@@ -14,7 +14,7 @@ just test             # go vet, mygo vet, go test; views run headless with ui.Te
 just shots            # PNGs of the list, detail and diff views with live data
 just check vlang/v    # fetch one page without a window
 just app              # Github.app and a .dmg in build/
-just install          # copy Github.app into ~/Applications
+just install          # Github.app into ~/Applications, and ~/.local/bin/ghui
 just trace vlang/v    # run, logging frames over 30 ms to build/frames.log
 just perf 31692       # scroll a large PR's diff headlessly, slowest frames
 ```
@@ -78,6 +78,10 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   author's association, the review's verdict, CI state, the branch line
   under the title and the merge box under the conversation (review,
   checks, conflicts, Squash and merge), as GitHub's.
+- `history.go`: a tab's pages for back and forward (⌘[ ⌘], the mouse's
+  side buttons, a two-finger swipe the content under the pointer does not
+  scroll with); `trackPage` keeps each page as the view leaves it. Esc
+  goes up a level instead (`up`).
 - `palette.go`: the ⌘K command palette: commands, loaded items, diff files;
   in its repository mode (⌘O), the repositories to switch to.
 - `tabs.go`: `Workspace`, the window's tabs: one `App` per repository, so a
