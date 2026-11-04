@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -85,7 +83,7 @@ func (w *Workspace) keysChanged() {
 	}
 	data, _ := json.Marshal(saved)
 	value := string(data)
-	w.keySaves.run(w.current(), func() error { return storeSetting("keybindings", value) })
+	w.keySaves.run(w, func() error { return storeSettings(map[string]string{"keybindings": value}) })
 }
 
 func (w *Workspace) startRecording(cmd *command, slot int) {
@@ -154,35 +152,9 @@ func (w *Workspace) savePreferences() {
 	}
 	w.saved = [2]int{w.density, w.diffLayout}
 	density, layout := strconv.Itoa(w.density), strconv.Itoa(w.diffLayout)
-	w.prefSaves.run(w.current(), func() error {
-		if err := storeSetting("density", density); err != nil {
-			return err
-		}
-		return storeSetting("diff_layout", layout)
+	w.prefSaves.run(w, func() error {
+		return storeSettings(map[string]string{"density": density, "diff_layout": layout})
 	})
-}
-
-func storeSetting(key, value string) error {
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		_, err := db.Execute(ctx, `INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, key, value)
-		return err
-	})
-}
-
-func loadSettings() map[string]string {
-	db, err := database()
-	if err != nil {
-		return nil
-	}
-	rows, err := db.Query(context.Background(), `SELECT key, value FROM settings`)
-	if err != nil {
-		return nil
-	}
-	out := map[string]string{}
-	for _, v := range rows.Values {
-		out[str(v[0])] = str(v[1])
-	}
-	return out
 }
 
 func (w *Workspace) applySettings(saved map[string]string) {

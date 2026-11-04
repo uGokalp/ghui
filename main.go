@@ -38,17 +38,17 @@ func main() {
 		fmt.Println(usage)
 		return
 	}
-	tabs, active := loadOpenTabs()
+	state, stateErr := loadWorkspaceState()
 	if len(args) == 0 {
 		args = []string{defaultRepository}
-		if len(tabs) > 0 {
-			t := tabs[min(active, len(tabs)-1)]
+		if tabs := state.tabs; len(tabs) > 0 {
+			t := tabs[min(state.active, len(tabs)-1)]
 			args[0] = t.repo.String()
 			if t.kind == KindIssues {
 				args = append(args, "--issues")
 			}
-		} else if repo, ok := lastRepository(); ok {
-			args[0] = repo.String()
+		} else if len(state.recent) > 0 {
+			args[0] = state.recent[0].String()
 		}
 		if repo := os.Getenv("GHUI_REPO"); repo != "" {
 			args[0] = repo
@@ -80,7 +80,7 @@ func main() {
 	if slices.Contains(args, "--check") {
 		os.Exit(check(dest))
 	}
-	run(dest, args[0], tabs, active)
+	run(dest, args[0], state, stateErr)
 }
 
 // appArgs drops the arguments macOS adds to apps opened from Finder.
@@ -105,19 +105,9 @@ func check(dest GithubDestination) int {
 	return 0
 }
 
-func run(dest GithubDestination, startURL string, tabs []savedTab, active int) {
+func run(dest GithubDestination, startURL string, state workspaceState, stateErr error) {
 	w := newWorkspace()
-	w.applySettings(loadSettings())
-	for _, t := range tabs {
-		w.add(t.repo, t.kind)
-	}
-	w.active = min(active, max(len(w.tabs)-1, 0))
-	w.favorites = loadFavorites()
-	if reviews, err := loadChatgptReviews(); err != nil {
-		w.storageError = "Could not load saved ChatGPT reviews: " + err.Error()
-	} else {
-		w.reviews = reviews
-	}
+	w.restore(state, stateErr)
 	ready := false
 	var pending []string
 	mygo.App.OnOpenURL(func(url string) {

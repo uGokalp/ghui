@@ -80,7 +80,10 @@ func testApp(t testing.TB, kind ItemKind) (*App, *queue) {
 	q := &queue{}
 	w.postFn = q.post
 	a := w.add(Repository{Owner: "vlang", Name: "v"}, kind)
-	t.Cleanup(a.bg.Wait)
+	t.Cleanup(func() {
+		a.bg.Wait()
+		w.bg.Wait()
+	})
 	return a, q
 }
 
@@ -779,11 +782,7 @@ func TestSwitchRepository(t *testing.T) {
 	f := &fakeGH{responses: map[string]string{"user/repos": "\"egoist/mygo\"\n\"cli/cli\"\n", "graphql": `{"data":{}}`}}
 	f.install(t)
 	a, q := testApp(t, KindPRs)
-	for _, r := range []Repository{{"vlang", "ui"}, {"vlang", "v"}} {
-		if err := storeRecentRepository(r); err != nil {
-			t.Fatal(err)
-		}
-	}
+	a.ws.recentRepos = []Repository{{"vlang", "ui"}, {"vlang", "v"}}
 	tt := ui.NewTester(a.view, 1400, 800)
 	tt.Frame()
 	if err := tt.Click("Switch repository"); err != nil {
@@ -832,8 +831,20 @@ func testWorkspace(t *testing.T) (*Workspace, *queue) {
 		for _, a := range w.tabs {
 			a.bg.Wait()
 		}
+		w.bg.Wait()
 	})
 	return w, q
+}
+
+// savedState waits for w's saves, then reads what a launch would restore.
+func savedState(t *testing.T, w *Workspace) workspaceState {
+	t.Helper()
+	w.bg.Wait()
+	state, err := loadWorkspaceState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
 }
 
 func TestWorkspaceTabs(t *testing.T) {
@@ -886,14 +897,11 @@ func TestWorkspaceTabs(t *testing.T) {
 		t.Errorf("next tab should wrap to the first, got %v", w.current().repo)
 	}
 
-	for _, a := range w.tabs {
-		a.bg.Wait()
-	}
 	for _, fn := range q.take() {
 		fn()
 	}
-	if names, active := loadOpenTabs(); len(names) != 3 || names[active].repo != v.repo {
-		t.Errorf("saved tabs %v active %d", names, active)
+	if state := savedState(t, w); len(state.tabs) != 3 || state.tabs[state.active].repo != v.repo {
+		t.Errorf("saved tabs %v active %d", state.tabs, state.active)
 	}
 
 	if err := tt.Click("Add to favorites"); err != nil {
@@ -918,10 +926,7 @@ func TestWorkspaceTabs(t *testing.T) {
 	if w.current().repo != (Repository{"rust-lang", "rust"}) || len(w.tabs) != 4 {
 		t.Errorf("a favorite without a tab should open one: %v of %d", w.current().repo, len(w.tabs))
 	}
-	for _, a := range w.tabs {
-		a.bg.Wait()
-	}
-	if got := loadFavorites(); len(got) != 2 || got[0] != v.repo {
+	if got := savedState(t, w).favorites; len(got) != 2 || got[0] != v.repo {
 		t.Errorf("saved favorites = %v", got)
 	}
 	w.activate(w.find(v.repo))
@@ -940,7 +945,7 @@ func TestWorkspaceTabs(t *testing.T) {
 func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
 	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
 	f.install(t)
-	w, q := testWorkspace(t)
+	w, _ := testWorkspace(t)
 	v := w.show(Repository{"vlang", "v"}, KindPRs)
 	other := w.show(Repository{"vlang", "ui"}, KindIssues)
 	other.drafts()[7] = "half written"
@@ -960,12 +965,8 @@ func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
 
 	w.activate(w.find(v.repo))
 	v.selectKind(KindIssues)
-	for _, a := range w.tabs {
-		a.bg.Wait()
-	}
-	q.take()
-	tabs, active := loadOpenTabs()
-	if len(tabs) != 2 || tabs[active] != (savedTab{v.repo, KindIssues}) {
-		t.Errorf("saved tabs %v active %d", tabs, active)
+	state := savedState(t, w)
+	if len(state.tabs) != 2 || state.tabs[state.active] != (savedTab{v.repo, KindIssues}) {
+		t.Errorf("saved tabs %v active %d", state.tabs, state.active)
 	}
 }

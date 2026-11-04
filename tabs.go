@@ -1,14 +1,12 @@
 package main
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,6 +15,8 @@ import (
 // another shows; only the one shown reads CI counts.
 type Workspace struct {
 	win *mygo.Window
+	// bg tracks the workspace's background work, so tests can wait for it.
+	bg sync.WaitGroup
 	// postFn replaces Window.Update in tests, as App's does.
 	postFn   func(func())
 	tabs     []*App
@@ -69,7 +69,9 @@ type Workspace struct {
 
 func newWorkspace() *Workspace {
 	return &Workspace{
-		wake:   make(chan struct{}, 1),
+		wake:     make(chan struct{}, 1),
+		tabSaves: orderedSave{what: "your tabs"}, favoriteSaves: orderedSave{what: "your favorites"},
+		keySaves: orderedSave{what: "your shortcuts"}, prefSaves: orderedSave{what: "your settings"},
 		drafts: map[string]map[int]string{},
 		keys:   map[string][]Binding{}, menuKeys: map[Binding]string{},
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
@@ -118,7 +120,7 @@ func (w *Workspace) activate(i int) {
 	if changed && w.win != nil {
 		a.startCICounts()
 	}
-	a.rememberRepository(a.repo)
+	w.rememberRepository(a.repo)
 	if w.win != nil {
 		w.win.SetTitle("GitHub · " + a.repo.String())
 	}
@@ -260,31 +262,7 @@ func (w *Workspace) save() {
 		tabs[i] = savedTab{a.repo, a.kind}
 	}
 	active := w.active
-	w.tabSaves.run(w.current(), func() error { return storeOpenTabs(tabs, active) })
-}
-
-// orderedSave runs saves in the background so that an older one cannot
-// land after a newer one.
-type orderedSave struct {
-	asked int
-	mu    sync.Mutex
-	done  int
-}
-
-func (s *orderedSave) run(a *App, save func() error) {
-	if a == nil {
-		return
-	}
-	s.asked++
-	n := s.asked
-	a.spawn(func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if n > s.done {
-			s.done = n
-			save()
-		}
-	})
+	w.tabSaves.run(w, func() error { return storeOpenTabs(tabs, active) })
 }
 
 func (w *Workspace) isFavorite(repo Repository) bool {
@@ -303,26 +281,7 @@ func (w *Workspace) toggleFavorite(repo Repository) {
 	for i, r := range w.favorites {
 		names[i] = r.String()
 	}
-	w.favoriteSaves.run(w.current(), func() error { return storeFavorites(names) })
-}
-
-func storeFavorites(names []string) error {
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		if _, err := db.Execute(ctx, `DELETE FROM favorite_repositories`); err != nil {
-			return err
-		}
-		for i, name := range names {
-			if _, err := db.Execute(ctx, `INSERT INTO favorite_repositories (position, name) VALUES (?, ?)`, i, name); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func loadFavorites() []Repository {
-	repos, _ := loadRepositories(`SELECT name FROM favorite_repositories ORDER BY position`)
-	return repos
+	w.favoriteSaves.run(w, func() error { return storeFavorites(names) })
 }
 
 // tabStrip is the window's tabs, beside its controls, which drags the
@@ -385,55 +344,6 @@ func (a *App) tab(c *ui.Context, pal *palette, i int, t *App) {
 			closeTab.Invisible()
 		}
 	})
-}
-
-type savedTab struct {
-	repo Repository
-	kind ItemKind
-}
-
-func storeOpenTabs(tabs []savedTab, active int) error {
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		if _, err := db.Execute(ctx, `DELETE FROM window_tabs`); err != nil {
-			return err
-		}
-		for i, t := range tabs {
-			if _, err := db.Execute(ctx, `INSERT INTO window_tabs (position, name, kind, active) VALUES (?, ?, ?, ?)`,
-				i, t.repo.String(), t.kind.key(), either(i == active, 1, 0)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// loadOpenTabs reads the tabs of the last session, and which one showed.
-func loadOpenTabs() ([]savedTab, int) {
-	db, err := database()
-	if err != nil {
-		return nil, 0
-	}
-	rows, err := db.Query(context.Background(), `SELECT name, kind, active FROM window_tabs ORDER BY position`)
-	if err != nil {
-		return nil, 0
-	}
-	var tabs []savedTab
-	active := 0
-	for _, v := range rows.Values {
-		r, err := parseRepository(str(v[0]))
-		if err != nil {
-			continue
-		}
-		kind := KindPRs
-		if str(v[1]) == KindIssues.key() {
-			kind = KindIssues
-		}
-		if boolean(v[2]) {
-			active = len(tabs)
-		}
-		tabs = append(tabs, savedTab{r, kind})
-	}
-	return tabs, active
 }
 
 func (a *App) begin() {

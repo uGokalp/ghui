@@ -37,6 +37,10 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   its item patch. Comments land on their own, kept until a read includes them.
 - `actions.go`: writes (close, merge, ready, comment), diff, CI runs.
 - `store.go`: the SQLite cache (MyGo's sqlite plugin, no cgo).
+- `workspace_store.go`: what a launch restores (tabs, favorites, settings,
+  recent repositories, ChatGPT reviews): one `loadWorkspaceState`, a store
+  function per part, and the `Workspace`'s background saves, whose failures
+  show as its storage error.
 - `links.go`: GitHub URL parsing and Markdown reference linking.
 - `chatgpt.go`: the ChatGPT review flow and Firefox history lookup.
 - `theme.go`: kero's look: the wash, the card, the palette (light and dark).

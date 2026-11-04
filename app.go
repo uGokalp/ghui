@@ -800,7 +800,7 @@ func (a *App) changeRepository(repo Repository) bool {
 func (a *App) openDestination(dest GithubDestination) {
 	changed := a.changeRepository(dest.Repo)
 	if changed {
-		a.rememberRepository(dest.Repo)
+		a.ws.rememberRepository(dest.Repo)
 		a.ws.save()
 	}
 	oldKind := a.kind

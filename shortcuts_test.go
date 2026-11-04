@@ -180,9 +180,8 @@ func TestRecordShortcutInSettings(t *testing.T) {
 	for _, fn := range q.take() {
 		fn()
 	}
-	a.bg.Wait()
 	restored := newWorkspace()
-	restored.applySettings(loadSettings())
+	restored.applySettings(savedState(t, a.ws).settings)
 	if got := restored.bindings(refresh); len(got) != 2 || got[0] != key(ui.Cmd, ui.KeyT) {
 		t.Errorf("saved refresh keys = %v", got)
 	}
@@ -197,7 +196,7 @@ func TestPreferencesFollowEveryTab(t *testing.T) {
 	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
 	f.install(t)
 	w, _ := testWorkspace(t)
-	v := w.show(Repository{"vlang", "v"}, KindPRs)
+	w.show(Repository{"vlang", "v"}, KindPRs)
 	tt := ui.NewTester(w.view, 1200, 700)
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyD)
@@ -206,9 +205,8 @@ func TestPreferencesFollowEveryTab(t *testing.T) {
 	if !other.compact() {
 		t.Error("a new tab should take the density")
 	}
-	v.bg.Wait()
 	restored := newWorkspace()
-	restored.applySettings(loadSettings())
+	restored.applySettings(savedState(t, w).settings)
 	if restored.density != 1 {
 		t.Errorf("saved density = %d", restored.density)
 	}

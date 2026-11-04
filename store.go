@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -366,31 +365,4 @@ type ChatgptReview struct {
 	Key             string
 	PRURL           string
 	ConversationURL string
-}
-
-func loadChatgptReviews() (map[string]ChatgptReview, error) {
-	reviews := map[string]ChatgptReview{}
-	db, err := database()
-	if err != nil {
-		return reviews, err
-	}
-	rows, err := db.Query(context.Background(), `SELECT key, pr_url, conversation_url FROM chatgpt_reviews`)
-	if err != nil {
-		return reviews, err
-	}
-	for _, v := range rows.Values {
-		reviews[str(v[0])] = ChatgptReview{Key: str(v[0]), PRURL: str(v[1]), ConversationURL: str(v[2])}
-	}
-	return reviews, nil
-}
-
-func storeChatgptReview(review ChatgptReview) error {
-	if review.Key == "" {
-		return errors.New("missing review key")
-	}
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		_, err := db.Execute(ctx, `INSERT OR REPLACE INTO chatgpt_reviews (key, pr_url, conversation_url) VALUES (?, ?, ?)`,
-			review.Key, review.PRURL, review.ConversationURL)
-		return err
-	})
 }
