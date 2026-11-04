@@ -56,10 +56,12 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   run with `MYGO_AUTOMATION=<socket>` to drive the real window (input,
   capture) without Accessibility access. See its docs in MyGo.
 - `ghui_test.go`: unit and view tests with a fake `gh` (`fakeGH`).
-- `third_party/mygo`: MyGo v0.7.4 with one fix, used through `replace` in
-  `go.mod`: a patch's diff gutter is sized for the file's line numbers, not
-  the hunk's line count (`ui/editor/diffview.go`, `sideOptions`). Drop it
-  once upstream has the fix.
+- `third_party/mygo`: MyGo v0.7.4 with two changes, used through `replace`
+  in `go.mod`: a patch's diff gutter is sized for the file's line numbers,
+  not the hunk's line count (`ui/editor/diffview.go`, `sideOptions`); and
+  Godot's files highlight: GDScript, Godot shaders, and `.tscn`, `.tres`,
+  `.godot`, `.import` as INI (`ui/editor/languages.go`). Drop them once
+  upstream has them.
 
 ## Rules
 

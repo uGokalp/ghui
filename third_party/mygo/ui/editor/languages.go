@@ -198,6 +198,30 @@ func makeLanguages() {
 				TokenFunction, "print len open isinstance super self cls"),
 			calls: true, capitalTypes: true, decorator: '@', operators: cOperators},
 	}
+	gdscript := &Language{
+		Name: "GDScript", Extensions: []string{".gd"}, LineComment: "#",
+		Brackets: cBrackets, AutoClose: cAutoClose("\"", "'"), TabSize: 4, HardTabs: true,
+		IncreaseIndent: regexp.MustCompile(`^\s*(class|func|static\s+func|elif|else|for|if|while|match|enum)\b.*:\s*(#.*)?$|[\[({]\s*$`),
+		Tokenizer: &lexer{lineComments: []string{"#"}, strings: []lexString{
+			{open: `"""`, close: `"""`, escape: '\\', multiline: true, kind: TokenString}, {open: `'''`, close: `'''`, escape: '\\', multiline: true, kind: TokenString},
+			{open: `"`, close: `"`, prefix: "r", kind: TokenString}, {open: `'`, close: `'`, prefix: "r", kind: TokenString},
+			cString("\""), cString("'")},
+			words: words(TokenKeyword, "and as assert await break breakpoint class class_name const continue elif else enum extends for func if in is match not or pass preload return self signal static super var when while yield",
+				TokenConstant, "true false null PI TAU INF NAN",
+				TokenType, "void bool int float String StringName NodePath Variant Object Callable Signal Dictionary Array RID Color Vector2 Vector2i Vector3 Vector3i Vector4 Vector4i Rect2 Rect2i Transform2D Transform3D Basis Quaternion Plane AABB Projection PackedByteArray PackedInt32Array PackedInt64Array PackedFloat32Array PackedFloat64Array PackedStringArray PackedVector2Array PackedVector3Array PackedVector4Array PackedColorArray",
+				TokenFunction, "print printerr print_rich push_error push_warning len range str load is_instance_valid typeof"),
+			calls: true, capitalTypes: true, decorator: '@', operators: cOperators},
+	}
+	godotShader := &Language{
+		Name: "Godot Shader", Extensions: []string{".gdshader", ".gdshaderinc"}, LineComment: "//", BlockComment: [2]string{"/*", "*/"},
+		Brackets: cBrackets, AutoClose: cAutoClose("\""), TabSize: 4, HardTabs: true,
+		Tokenizer: &lexer{lineComments: []string{"//"}, blockComments: [][2]string{{"/*", "*/"}}, strings: []lexString{cString("\"")},
+			words: words(TokenKeyword, "shader_type render_mode group_uniforms uniform varying const struct return discard if else for while do switch case default break continue in out inout flat smooth lowp mediump highp global instance",
+				TokenType, "void bool bvec2 bvec3 bvec4 int ivec2 ivec3 ivec4 uint uvec2 uvec3 uvec4 float vec2 vec3 vec4 mat2 mat3 mat4 sampler2D isampler2D usampler2D sampler2DArray sampler3D samplerCube samplerExternalOES",
+				TokenConstant, "true false PI TAU E",
+				TokenFunction, "texture textureLod mix clamp smoothstep step length normalize dot cross pow abs min max sin cos fract floor"),
+			calls: true, directives: true, operators: cOperators},
+	}
 	rust := &Language{
 		Name: "Rust", Extensions: []string{".rs"}, LineComment: "//", BlockComment: [2]string{"/*", "*/"},
 		Imports:  regexp.MustCompile(`^(pub(\([^)]*\))?\s+)?(use|extern\s+crate)\s`),
@@ -340,7 +364,7 @@ func makeLanguages() {
 			words: words(TokenConstant, "true false null yes no on off True False Null ~"), keys: true, identChars: "-./", operators: "|>-*&!?:"},
 	}
 	toml := &Language{
-		Name: "TOML", Extensions: []string{".toml", ".ini", ".cfg", ".conf", ".properties", ".editorconfig"}, Filenames: []string{"Cargo.lock", ".gitconfig", ".npmrc"},
+		Name: "TOML", Extensions: []string{".toml", ".ini", ".cfg", ".conf", ".properties", ".editorconfig", ".tscn", ".tres", ".godot", ".import", ".gdextension"}, Filenames: []string{"Cargo.lock", ".gitconfig", ".npmrc"},
 		LineComment: "#", Brackets: cBrackets, AutoClose: cAutoClose("\"", "'"), TabSize: 2,
 		Tokenizer: &tomlLexer{lexer{lineComments: []string{"#", ";"},
 			strings: []lexString{{open: `"""`, close: `"""`, escape: '\\', multiline: true, kind: TokenString}, {open: "'''", close: "'''", multiline: true, kind: TokenString}, cString("\""), {open: "'", close: "'", kind: TokenString}},
@@ -491,6 +515,6 @@ func makeLanguages() {
 	}
 	// HTML's tokenizer highlights the scripts and styles inside it.
 	html.Tokenizer = &markupLexer{html: true, script: javascript.Tokenizer, style: css.Tokenizer}
-	languageList = []*Language{goLang, javascript, typescript, json, python, rust, c, cpp, java, kotlin, scala, swift, dart, csharp,
+	languageList = []*Language{goLang, javascript, typescript, json, python, gdscript, godotShader, rust, c, cpp, java, kotlin, scala, swift, dart, csharp,
 		shell, yaml, toml, sql, rLang, ruby, lua, php, css, html, xml, markdown, diffLang, dockerfile, makefile, protobuf, graphql, zig}
 }
