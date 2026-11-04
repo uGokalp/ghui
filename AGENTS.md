@@ -45,6 +45,11 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   author's association, the review's verdict, CI state and the checks card.
 - `palette.go`: the ⌘K command palette: commands, loaded items, diff files;
   in its repository mode (⌘O), the repositories to switch to.
+- `tabs.go`: `Workspace`, the window's tabs: one `App` per repository, so a
+  tab keeps its state while another shows, drawn as a strip above the card.
+  Tabs and favorites (starred repositories, in the sidebar and first in ⌘O)
+  are saved in SQLite; deep links and cross-repository links open in their
+  repository's tab.
 - `repos.go`: recent repositories (SQLite) and the gh account's; a launch
   without arguments reopens the last one.
 - `automation_e2e.go`: `go build -tags e2e` adds MyGo's automation plugin;

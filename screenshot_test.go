@@ -87,3 +87,36 @@ func TestScreenshots(t *testing.T) {
 }
 
 func parsePatchForTest(text string) ([]editor.FilePatch, error) { return editor.ParsePatch(text) }
+
+// TestTabsScreenshot renders a window of three repository tabs, the first
+// with live data, into SNAP.
+func TestTabsScreenshot(t *testing.T) {
+	if os.Getenv("SNAP") == "" {
+		t.Skip()
+	}
+	w, _ := testWorkspace(t)
+	for _, name := range []string{"vlang/v", "egoist/mygo", "cli/cli"} {
+		r, _ := parseRepository(name)
+		w.add(r, KindPRs).begun = true
+	}
+	w.active = 0
+	w.favorites = []Repository{{"vlang", "v"}, {"egoist", "mygo"}, {"vlang", "ui"}}
+	a := w.current()
+	page, err := fetchIssues(FetchRequest{Kind: KindPRs, Repo: a.repo, State: "OPEN", Limit: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.issues, a.openCount, a.closedCount, a.loadedState, a.hasNext = page.Issues, page.OpenCount, page.ClosedCount, "OPEN", true
+	a.openCounts[KindPRs], a.openCounts[KindIssues] = page.OpenCount, 80
+	a.ciCountsKnown = true
+	tt := ui.NewTester(w.view, 1440, 860)
+	tt.Frame()
+	tt.Advance(1e9)
+	tt.Frame()
+	savePNG(t, tt, "tabs.png")
+	w.activate(2)
+	tt.Frame()
+	tt.Advance(1e9)
+	tt.Frame()
+	savePNG(t, tt, "tabs_second.png")
+}

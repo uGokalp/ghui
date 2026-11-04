@@ -831,3 +831,149 @@ func TestSwitchRepository(t *testing.T) {
 		t.Errorf("a typed URL should offer its repository: %q", tt.Texts())
 	}
 }
+
+func testWorkspace(t *testing.T) (*Workspace, *queue) {
+	w := newWorkspace()
+	q := &queue{}
+	w.postFn = q.post
+	t.Cleanup(func() {
+		for _, a := range w.tabs {
+			a.bg.Wait()
+		}
+	})
+	return w, q
+}
+
+func TestWorkspaceTabs(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"user/repos": "\"egoist/mygo\"\n", "graphql": `{"data":{}}`}}
+	f.install(t)
+	w, q := testWorkspace(t)
+	v := w.show(Repository{"vlang", "v"}, KindPRs)
+	v.searchInput = "kept"
+	tt := ui.NewTester(w.view, 1400, 800)
+	tt.Frame()
+	if tt.HasText("Close tab") {
+		t.Errorf("one tab should not offer to close: %q", tt.Texts())
+	}
+
+	if err := tt.Click("New tab (⌘T)"); err != nil {
+		t.Fatal(err)
+	}
+	if !v.pal.open || !v.pal.newTab {
+		t.Fatalf("new tab should open the repository picker: open %v newTab %v", v.pal.open, v.pal.newTab)
+	}
+	v.pal.open = false
+	v.switchRepository(Repository{"egoist", "mygo"})
+	if len(w.tabs) != 2 || w.current().repo != (Repository{"egoist", "mygo"}) || v.repo != (Repository{"vlang", "v"}) {
+		t.Fatalf("tabs %v active %d", w.tabs, w.active)
+	}
+	mygo := w.current()
+	tt.Frame()
+	if !tt.HasText("vlang/") || !tt.HasText("mygo") {
+		t.Errorf("both tabs should show: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Show vlang/v"); err != nil {
+		t.Fatal(err)
+	}
+	if w.current() != v || v.searchInput != "kept" {
+		t.Errorf("the first tab should show again with its state: active %d search %q", w.active, v.searchInput)
+	}
+
+	v.switchRepository(Repository{"egoist", "mygo"})
+	if len(w.tabs) != 2 || w.current() != mygo || v.repo != (Repository{"vlang", "v"}) {
+		t.Errorf("switching to an open repository should show its tab: %d tabs, v is %v", len(w.tabs), v.repo)
+	}
+
+	w.openURL("https://github.com/cli/cli/pull/3")
+	if len(w.tabs) != 3 || w.current().repo != (Repository{"cli", "cli"}) || w.current().activeIssue != 3 {
+		t.Errorf("a URL should open in its repository's tab: %d tabs, active %v", len(w.tabs), w.current().repo)
+	}
+	w.step(1)
+	if w.current() != v {
+		t.Errorf("next tab should wrap to the first, got %v", w.current().repo)
+	}
+
+	for _, a := range w.tabs {
+		a.bg.Wait()
+	}
+	for _, fn := range q.take() {
+		fn()
+	}
+	if names, active := loadOpenTabs(); len(names) != 3 || names[active].repo != v.repo {
+		t.Errorf("saved tabs %v active %d", names, active)
+	}
+
+	if err := tt.Click("Add to favorites"); err != nil {
+		t.Fatal(err)
+	}
+	if !w.isFavorite(v.repo) {
+		t.Fatalf("favorites = %v", w.favorites)
+	}
+	w.activate(1)
+	tt.Frame()
+	if err := tt.Click("Open vlang/v"); err != nil {
+		t.Fatal(err)
+	}
+	if w.current() != v || len(w.tabs) != 3 {
+		t.Errorf("a favorite should show its open tab: %v of %d", w.current().repo, len(w.tabs))
+	}
+	w.toggleFavorite(Repository{"rust-lang", "rust"})
+	tt.Frame()
+	if err := tt.Click("Open rust-lang/rust"); err != nil {
+		t.Fatal(err)
+	}
+	if w.current().repo != (Repository{"rust-lang", "rust"}) || len(w.tabs) != 4 {
+		t.Errorf("a favorite without a tab should open one: %v of %d", w.current().repo, len(w.tabs))
+	}
+	for _, a := range w.tabs {
+		a.bg.Wait()
+	}
+	if got := loadFavorites(); len(got) != 2 || got[0] != v.repo {
+		t.Errorf("saved favorites = %v", got)
+	}
+	w.activate(w.find(v.repo))
+
+	w.close(w.active)
+	if len(w.tabs) != 3 || w.current().repo == v.repo || w.shown != w.current() {
+		t.Errorf("close left %d tabs, showing %v", len(w.tabs), w.current().repo)
+	}
+	w.closeOthers(w.active)
+	if len(w.tabs) != 1 || w.active != 0 {
+		t.Errorf("close others left %d tabs", len(w.tabs))
+	}
+	tt.Frame()
+}
+
+func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
+	f.install(t)
+	w, q := testWorkspace(t)
+	v := w.show(Repository{"vlang", "v"}, KindPRs)
+	other := w.show(Repository{"vlang", "ui"}, KindIssues)
+	other.commentDrafts[7] = "half written"
+	w.close(w.find(other.repo))
+	if !other.closed {
+		t.Fatal("a closed tab should be marked closed")
+	}
+	generation := other.generation
+	other.startFetch(false)
+	if other.generation != generation || other.loading {
+		t.Error("a closed tab should not start reads")
+	}
+	again := w.show(Repository{"vlang", "ui"}, KindIssues)
+	if again == other || again.commentDrafts[7] != "half written" {
+		t.Errorf("a reopened repository should get its drafts back: %v", again.commentDrafts)
+	}
+
+	w.activate(w.find(v.repo))
+	v.selectKind(KindIssues)
+	for _, a := range w.tabs {
+		a.bg.Wait()
+	}
+	q.take()
+	tabs, active := loadOpenTabs()
+	if len(tabs) != 2 || tabs[active] != (savedTab{v.repo, KindIssues}) {
+		t.Errorf("saved tabs %v active %d", tabs, active)
+	}
+}

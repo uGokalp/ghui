@@ -22,8 +22,10 @@ const (
 )
 
 type paletteState struct {
-	open   bool
-	mode   paletteMode
+	open bool
+	mode paletteMode
+	// newTab opens the repository chosen in a tab of its own.
+	newTab bool
 	query  string
 	index  int
 	reveal bool
@@ -46,8 +48,10 @@ type paletteKey struct {
 	diffVersion               int
 	issues                    *Issue
 	issueCount                int
-	recent, account           *Repository
+	recent, account, favorite *Repository
 	recentCount, accountCount int
+	favoriteCount             int
+	tabs                      string
 }
 
 const (
@@ -64,6 +68,7 @@ const (
 	groupCommand
 	groupFile
 	groupItem
+	groupFavorite
 	groupRecent
 	groupAccount
 )
@@ -82,7 +87,7 @@ type paletteItem struct {
 
 func (a *App) togglePalette() {
 	a.pal.open = !a.pal.open || a.pal.mode != paletteCommands
-	a.pal.mode = paletteCommands
+	a.pal.mode, a.pal.newTab = paletteCommands, false
 	a.pal.query, a.pal.index, a.pal.reveal = "", 0, true
 }
 
@@ -112,11 +117,17 @@ func (a *App) repositoryItems() []paletteItem {
 		}
 		seen[r.lower()] = true
 		detail := ""
-		if r.lower() == a.repo.lower() {
+		switch {
+		case r.lower() == a.repo.lower():
 			detail = "open now"
+		case a.ws != nil && a.ws.find(r) >= 0:
+			detail = "open in a tab"
 		}
 		items = append(items, paletteItem{group: group, icon: iconRepo, title: r.String(), detail: detail,
 			words: r.Owner + " " + r.Name, run: func() { a.switchRepository(r) }})
+	}
+	for _, r := range a.favorites() {
+		add(groupFavorite, r)
 	}
 	for _, r := range a.recentRepos {
 		add(groupRecent, r)
@@ -154,6 +165,19 @@ func (a *App) paletteItems() []paletteItem {
 	}
 	command("Go to pull request…", "⌘G", "open number", iconHash, a.showOpenPR)
 	command("Switch repository…", "⌘O", "repo open change project", iconRepo, a.openRepositoryPicker)
+	if a.ws != nil {
+		command("New tab…", "⌘T", "repository open add", iconPlus, a.ws.newTab)
+		if a.isFavorite(a.repo) {
+			command("Remove "+a.repo.String()+" from favorites", "", "star unstar favourite", iconStar, func() { a.ws.toggleFavorite(a.repo) })
+		} else {
+			command("Add "+a.repo.String()+" to favorites", "", "star favourite pin", iconStarFilled, func() { a.ws.toggleFavorite(a.repo) })
+		}
+		if len(a.ws.tabs) > 1 {
+			command("Close tab", "⌘W", "repository remove", iconX, func() { a.ws.close(a.ws.active) })
+			command("Next tab", "⌃⇥", "repository switch", iconRepo, func() { a.ws.step(1) })
+			command("Previous tab", "⌃⇧⇥", "repository switch", iconRepo, func() { a.ws.step(-1) })
+		}
+	}
 	if a.activeIssue > 0 {
 		target := a.detail.Issue.githubURL(a.repo)
 		if a.kind == KindPRs {
@@ -221,7 +245,8 @@ func (a *App) paletteMatches() []paletteItem {
 	key := paletteKey{mode: a.pal.mode, query: a.pal.query, repo: a.repo, kind: a.kind, state: a.state,
 		activeIssue: a.activeIssue, diffLayout: a.diffLayout, diffVisible: a.diffVisible, diffVersion: a.diffVersion,
 		issues: sliceID(a.issues), issueCount: len(a.issues), recent: sliceID(a.recentRepos), recentCount: len(a.recentRepos),
-		account: sliceID(a.accountRepos), accountCount: len(a.accountRepos)}
+		account: sliceID(a.accountRepos), accountCount: len(a.accountRepos),
+		favorite: sliceID(a.favorites()), favoriteCount: len(a.favorites()), tabs: a.tabsKey()}
 	if a.pal.matches != nil && a.pal.matchesKey == key {
 		return a.pal.matches
 	}
@@ -262,7 +287,7 @@ func (a *App) scorePalette() []paletteItem {
 }
 
 var groupTitles = map[paletteGroup]string{groupCommand: "Commands", groupFile: "Files", groupItem: "",
-	groupRecent: "Recent", groupAccount: "Your repositories"}
+	groupFavorite: "Favorites", groupRecent: "Recent", groupAccount: "Your repositories"}
 
 func (a *App) paletteView(c *ui.Context, pal *palette) {
 	if !a.pal.open {
@@ -283,7 +308,10 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 		ui.Row(c).Height(50).Shrink(0).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.divider).Children(func() {
 			ui.Icon(c, iconSearch).Size(16, 16).TextColor(pal.textMuted)
 			label, placeholder := "Search commands, pull requests and files", "Search commands, "+a.kind.Plural()+", files… or type a #number"
-			if a.pal.mode == paletteRepositories {
+			switch {
+			case a.pal.mode == paletteRepositories && a.pal.newTab:
+				label, placeholder = "Open repository in a new tab", "Type owner/repo or a GitHub URL for a new tab, or choose one"
+			case a.pal.mode == paletteRepositories:
 				label, placeholder = "Switch repository", "Type owner/repo or a GitHub URL, or choose one"
 			}
 			in := ui.TextInputBase(c.Key(fmt.Sprintf("q%d", a.pal.mode)), &a.pal.query).Grow(1).FontSize(15).Label(label).

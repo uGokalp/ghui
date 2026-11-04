@@ -76,6 +76,11 @@ func (o *writeOp) reset() {
 
 type App struct {
 	win *mygo.Window
+	ws  *Workspace
+	// id keys the tab's elements; begun says its first reads have started.
+	id     int
+	begun  bool
+	closed bool
 	// postFn replaces post in tests, which run without a window.
 	postFn func(func())
 	// bg tracks background work, so tests can wait for it.
@@ -314,7 +319,7 @@ func stop(cancel context.CancelFunc) {
 // ---- List ----
 
 func (a *App) startFetch(appendPage bool) {
-	if appendPage && (a.loading || !a.hasNext) {
+	if a.closed || appendPage && (a.loading || !a.hasNext) {
 		return
 	}
 	r := a.beginFetch(appendPage)
@@ -442,6 +447,9 @@ func (a *App) changeKind(kind ItemKind) {
 	a.generation++
 	a.closeIssue()
 	a.kind = kind
+	if a.ws != nil && a.ws.current() == a {
+		a.ws.save()
+	}
 	a.loadedState = ""
 	a.loading = false
 	a.openCount, a.closedCount = 0, 0
@@ -644,7 +652,7 @@ func (a *App) closeIssue() {
 }
 
 func (a *App) startDetailFetch(appendPage bool) {
-	if a.activeIssue == 0 || a.merging() || a.closeOp.loading && a.closeOp.number == a.activeIssue || a.closingPR() {
+	if a.closed || a.activeIssue == 0 || a.merging() || a.closeOp.loading && a.closeOp.number == a.activeIssue || a.closingPR() {
 		return
 	}
 	if appendPage && (a.detailLoading || !a.detail.HasNext) {
@@ -816,6 +824,10 @@ func (a *App) handleLink(target string) {
 		return
 	}
 	if dest, err := parseGithubDestination(target); err == nil {
+		if a.ws != nil {
+			a.ws.show(dest.Repo, dest.Kind).openDestination(dest)
+			return
+		}
 		a.openDestination(dest)
 		return
 	}
@@ -832,6 +844,10 @@ func openBrowser(target string) error {
 }
 
 func (a *App) handleOpenURL(target string) {
+	if a.ws != nil {
+		a.ws.openURL(target)
+		return
+	}
 	dest, err := parseGithubDestination(target)
 	if err != nil {
 		openBrowser(target)
@@ -869,7 +885,7 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.updated, a.storageError = "", ""
 	a.ciCountsKnown = false
 	a.changeState("OPEN")
-	if a.win != nil {
+	if a.win != nil && (a.ws == nil || a.ws.current() == a) {
 		a.win.SetTitle("GitHub · " + repo.String())
 	}
 	clear(a.openCounts)
@@ -882,6 +898,9 @@ func (a *App) openDestination(dest GithubDestination) {
 	changed := a.changeRepository(dest.Repo)
 	if changed {
 		a.rememberRepository(dest.Repo)
+		if a.ws != nil {
+			a.ws.save()
+		}
 	}
 	oldKind := a.kind
 	a.changeKind(dest.Kind)
@@ -1084,7 +1103,7 @@ func (a *App) squashMergeFromList(number int) {
 // startMergeInfoFetches looks up a few PRs at a time, so merge buttons
 // appear in the list as each result arrives.
 func (a *App) startMergeInfoFetches() {
-	if a.kind != KindPRs || a.activeIssue > 0 {
+	if a.closed || a.kind != KindPRs || a.activeIssue > 0 {
 		return
 	}
 	for _, issue := range a.issues {
@@ -1306,32 +1325,6 @@ func (a *App) repoSnapshot() Repository {
 	result := make(chan Repository, 1)
 	mygo.RunOnMain(func() { result <- a.repo })
 	return <-result
-}
-
-// pollCICounts reads the CI counts every ciPollInterval while the window
-// shows. Hidden or minimized, it skips them, and catches up as wake says
-// the window is back.
-func (a *App) pollCICounts(wake <-chan struct{}) {
-	ticker := time.NewTicker(ciPollInterval)
-	defer ticker.Stop()
-	missed := false
-	poll := func() {
-		missed = !a.win.IsVisible() || a.win.IsMinimized()
-		if !missed {
-			a.pollCICountsOnce(a.repoSnapshot())
-		}
-	}
-	poll()
-	for {
-		select {
-		case <-ticker.C:
-			poll()
-		case <-wake:
-			if missed {
-				poll()
-			}
-		}
-	}
 }
 
 func (a *App) ciCountsLabel() string {

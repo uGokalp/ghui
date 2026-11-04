@@ -45,6 +45,9 @@ func (a *App) view(c *ui.Context) {
 	row.Children(func() {
 		a.sidebar(c, pal)
 		ui.Column(c).Grow(1).MinWidth(0).Padding(cardGap, cardGap, cardGap, 0).DragWindow().Children(func() {
+			if a.ws != nil {
+				a.tabStrip(c, pal)
+			}
 			card := paned(ui.Column(c).Grow(1).MinHeight(0).Radius(cardRadius).Background(pal.card), pal).Clip()
 			card.Children(func() {
 				a.toolbar(c, pal)

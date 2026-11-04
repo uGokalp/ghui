@@ -102,13 +102,22 @@ func (a *App) rememberRepository(repo Repository) {
 	a.spawn(func() { storeRecentRepository(repo) })
 }
 
-// switchRepository opens another repository's pull requests.
+// switchRepository opens another repository's pull requests in this tab,
+// or shows the tab that has it open. From a new tab's picker, it opens one.
 func (a *App) switchRepository(repo Repository) {
+	if w := a.ws; w != nil {
+		i := w.find(repo)
+		if (i >= 0 && w.tabs[i] != a) || (a.pal.newTab && a.pal.mode == paletteRepositories) {
+			a.pal.newTab = false
+			w.show(repo, KindPRs)
+			return
+		}
+	}
 	a.openDestination(GithubDestination{Repo: repo, Kind: KindPRs})
 }
 
 func (a *App) openRepositoryPicker() {
-	a.pal.open, a.pal.mode = true, paletteRepositories
+	a.pal.open, a.pal.mode, a.pal.newTab = true, paletteRepositories, false
 	a.pal.query, a.pal.index, a.pal.reveal = "", 0, true
 	a.loadRepositoryChoices()
 }

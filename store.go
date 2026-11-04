@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS issue_pages (
   oldest_created TEXT, oldest_number INTEGER);
 CREATE TABLE IF NOT EXISTS chatgpt_reviews (key TEXT PRIMARY KEY, pr_url TEXT, conversation_url TEXT);
 CREATE TABLE IF NOT EXISTS recent_repositories (key TEXT PRIMARY KEY, name TEXT, opened INTEGER);
+CREATE TABLE IF NOT EXISTS window_tabs (position INTEGER PRIMARY KEY, name TEXT, kind TEXT, active INTEGER);
+CREATE TABLE IF NOT EXISTS favorite_repositories (position INTEGER PRIMARY KEY, name TEXT);
 CREATE INDEX IF NOT EXISTS issues_created ON issues(repository, state, listed, created_at);
 CREATE INDEX IF NOT EXISTS issues_updated ON issues(repository, state, listed, updated_at);`
 

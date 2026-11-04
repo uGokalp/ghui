@@ -63,37 +63,93 @@ func (a *App) sidebar(c *ui.Context, pal *palette) {
 			a.diffSidebar(c, pal)
 			return
 		}
-		ui.Column(c).Grow(1).Padding(0, 10).Gap(3).DragWindow().Children(func() {
+		ui.Column(c).Grow(1).MinHeight(0).Padding(0, 10).Gap(3).DragWindow().Children(func() {
 			a.repositoryHeader(c, pal)
 			a.navigation(c, pal)
+			a.favoritesSection(c, pal)
 		})
 		a.sidebarFooter(c, pal)
 	})
 }
 
+// favoritesSection lists the starred repositories; a click shows one in
+// its tab, opening a tab for it if none has it.
+func (a *App) favoritesSection(c *ui.Context, pal *palette) {
+	if a.ws == nil {
+		return
+	}
+	w := a.ws
+	ui.Text(c, "Favorites").FontSize(11.5).FontWeight(600).TextColor(pal.textFaint).Padding(16, 0, 4, rowInset)
+	if len(w.favorites) == 0 {
+		ui.Text(c, "Star a repository to keep it here.").FontSize(12).TextColor(pal.textFaint).Padding(2, 0, 0, rowInset)
+		return
+	}
+	for _, r := range w.favorites {
+		here := r.lower() == a.repo.lower()
+		row := ui.ButtonBase(c.Key("fav_"+r.lower())).Height(30).Padding(0, 8, 0, rowInset).Gap(8).Radius(8).AlignItems(ui.Center).
+			Justify(ui.Start).Label("Open " + r.String()).Tooltip(r.String())
+		row.Background(row.AnimateColor("bg", either(row.Hovered(), pal.rowHover, ui.Transparent), quick))
+		row.ContextMenu(func(m *ui.Menu) {
+			if m.Item("Remove from Favorites").Chosen() {
+				w.toggleFavorite(r)
+			}
+			if m.Item("Copy GitHub URL").Chosen() {
+				a.copyText("https://github.com/" + r.String())
+			}
+		})
+		row.OnClick(func() { w.show(r, KindPRs) }).Children(func() {
+			ui.Icon(c, iconRepo).Size(13, 13).TextColor(pal.textFaint).Shrink(0)
+			ui.Row(c).Shrink(1).MinWidth(0).Grow(1).Children(func() {
+				ui.Text(c, r.Owner+"/").FontSize(13).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, r.Name).FontSize(13).FontWeight(either(here, 600, 500)).TextColor(either(here, pal.text, pal.textMuted)).SingleLine().Shrink(0)
+			})
+			if w.find(r) >= 0 && !here {
+				ui.Box(c).Size(5, 5).Radius(2.5).Background(pal.textFaint).Shrink(0).Tooltip("Open in a tab")
+			}
+		})
+	}
+}
+
 // repositoryHeader names the repository; a click switches to another.
 func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 	url := "https://github.com/" + a.repo.String()
-	h := ui.ButtonBase(c.Key("repo")).Height(30).Padding(0, 8, 0, rowInset).Gap(4).Radius(8).AlignItems(ui.Center).
-		Justify(ui.Start).Label("Switch repository").Tooltip(a.repo.String() + " · Switch repository (⌘O)")
-	h.Background(h.AnimateColor("bg", either(h.Hovered(), pal.rowHover, ui.Transparent), quick))
-	h.ContextMenu(func(m *ui.Menu) {
-		if m.Item("Switch Repository…").Chosen() {
-			a.openRepositoryPicker()
+	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+		h := ui.ButtonBase(c.Key("repo")).Grow(1).MinWidth(0).Height(30).Padding(0, 8, 0, rowInset).Gap(4).Radius(8).AlignItems(ui.Center).
+			Justify(ui.Start).Label("Switch repository").Tooltip(a.repo.String() + " · Switch repository (⌘O)")
+		h.Background(h.AnimateColor("bg", either(h.Hovered(), pal.rowHover, ui.Transparent), quick))
+		h.ContextMenu(func(m *ui.Menu) {
+			if m.Item("Switch Repository…").Chosen() {
+				a.openRepositoryPicker()
+			}
+			if a.ws != nil && m.Item("New Tab…").Chosen() {
+				a.ws.newTab()
+			}
+			m.Separator()
+			if a.ws != nil && m.Item(either(a.isFavorite(a.repo), "Remove from Favorites", "Add to Favorites")).Chosen() {
+				a.ws.toggleFavorite(a.repo)
+			}
+			if m.Item("Copy GitHub URL").Chosen() {
+				a.copyText(url)
+			}
+			if m.Item("Open on GitHub").Chosen() {
+				openBrowser(url)
+			}
+		})
+		h.OnClick(a.openRepositoryPicker).Children(func() {
+			ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Shrink(0)
+			ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
+			ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
+		})
+		if a.ws == nil {
+			return
 		}
-		m.Separator()
-		if m.Item("Copy GitHub URL").Chosen() {
-			a.copyText(url)
+		starred := a.isFavorite(a.repo)
+		star := iconButton(c, either(starred, iconStarFilled, iconStar), either(starred, "Remove from favorites", "Add to favorites")).Shrink(0)
+		if starred {
+			star.TextColor(pal.attention)
 		}
-		if m.Item("Open on GitHub").Chosen() {
-			openBrowser(url)
-		}
-	})
-	h.OnClick(a.openRepositoryPicker).Children(func() {
-		ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
-		ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Shrink(0)
-		ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
-		ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
+		star.OnClick(func() { a.ws.toggleFavorite(a.repo) })
 	})
 }
 

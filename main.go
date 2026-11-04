@@ -40,7 +40,13 @@ func main() {
 	}
 	if len(args) == 0 {
 		args = []string{defaultRepository}
-		if repo, ok := lastRepository(); ok {
+		if tabs, active := loadOpenTabs(); len(tabs) > 0 {
+			t := tabs[min(active, len(tabs)-1)]
+			args[0] = t.repo.String()
+			if t.kind == KindIssues {
+				args = append(args, "--issues")
+			}
+		} else if repo, ok := lastRepository(); ok {
 			args[0] = repo.String()
 		}
 		if repo := os.Getenv("GHUI_REPO"); repo != "" {
@@ -99,12 +105,20 @@ func check(dest GithubDestination) int {
 }
 
 func run(dest GithubDestination, startURL string) {
-	a := newApp(dest.Repo, dest.Kind)
-	a.rememberRepository(dest.Repo)
+	w := newWorkspace()
+	tabs, active := loadOpenTabs()
+	for _, t := range tabs {
+		w.add(t.repo, t.kind)
+	}
+	w.active = min(active, max(len(w.tabs)-1, 0))
+	w.favorites = loadFavorites()
 	if reviews, err := loadChatgptReviews(); err != nil {
-		a.storageError = "Could not load saved ChatGPT reviews: " + err.Error()
+		w.storageError = "Could not load saved ChatGPT reviews: " + err.Error()
 	} else {
-		a.chatgptReviews = reviews
+		w.reviews = reviews
+		for _, a := range w.tabs {
+			a.chatgptReviews = reviews
+		}
 	}
 	ready := false
 	var pending []string
@@ -113,29 +127,36 @@ func run(dest GithubDestination, startURL string) {
 			pending = append(pending, url)
 			return
 		}
-		a.handleOpenURL(url)
-		a.win.Show()
-		a.win.Focus()
+		w.openURL(url)
+		w.win.Show()
+		w.win.Focus()
 	})
+	// Menu items act on the tab shown when they are chosen.
+	act := func(fn func(a *App)) func(*mygo.MenuItem, *mygo.Window) {
+		return func(*mygo.MenuItem, *mygo.Window) { w.post(func() { fn(w.current()) }) }
+	}
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu},
 			{Label: "File", Submenu: []*mygo.MenuItem{
-				{Label: "Open Repository…", Accelerator: "CmdOrCtrl+O", Click: func(*mygo.MenuItem, *mygo.Window) { a.post(a.openRepositoryPicker) }},
-				{Label: "Open pull request…", Accelerator: "CmdOrCtrl+G", Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.post(a.showOpenPR)
-				}},
+				{Label: "New Tab…", Accelerator: "CmdOrCtrl+T", Click: act(func(*App) { w.newTab() })},
+				{Label: "Open Repository…", Accelerator: "CmdOrCtrl+O", Click: act((*App).openRepositoryPicker)},
+				{Label: "Open pull request…", Accelerator: "CmdOrCtrl+G", Click: act((*App).showOpenPR)},
 				mygo.Separator(),
-				{Role: mygo.RoleClose},
+				{Label: "Close Tab", Accelerator: "CmdOrCtrl+W", Click: act(func(*App) { w.close(w.active) })},
 			}},
 			{Role: mygo.RoleEditMenu},
 			{Label: "View", Submenu: []*mygo.MenuItem{
-				{Label: "Refresh", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { a.post(a.refresh) }},
+				{Label: "Refresh", Accelerator: "CmdOrCtrl+R", Click: act((*App).refresh)},
+				mygo.Separator(),
+				{Label: "Show Next Tab", Accelerator: "Ctrl+Tab", Click: act(func(*App) { w.step(1) })},
+				{Label: "Show Previous Tab", Accelerator: "Ctrl+Shift+Tab", Click: act(func(*App) { w.step(-1) })},
+				mygo.Separator(),
 				{Role: mygo.RoleToggleFullScreen},
 			}},
 			{Role: mygo.RoleWindowMenu},
 		}))
-		a.win = mygo.NewWindow(mygo.WindowOptions{
+		w.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "GitHub · " + dest.Repo.String(),
 			Width:     1440,
 			Height:    860,
@@ -147,28 +168,24 @@ func run(dest GithubDestination, startURL string) {
 			TitleBarStyle:  mygo.TitleBarHiddenInset,
 			TitleBarHeight: titleBarHeight,
 			Vibrancy:       mygo.VibrancySidebar,
-			Content:        ui.View(a.view),
+			Content:        ui.View(w.view),
 		})
-		a.startFetch(false)
-		wake := make(chan struct{}, 1)
-		notify := func() {
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
+		for _, a := range w.tabs {
+			a.win = w.win
 		}
-		a.win.OnShow(notify)
-		a.win.OnRestore(notify)
-		a.win.OnFocus(notify)
-		go a.pollCICounts(wake)
-		repo := a.repo
-		a.spawn(func() { a.loadOpenCounts(repo) })
+		a := w.show(dest.Repo, dest.Kind)
 		if dest.Number > 0 {
 			a.handleOpenURL(startURL)
+		} else {
+			a.openDestination(dest)
 		}
+		w.win.OnShow(w.notify)
+		w.win.OnRestore(w.notify)
+		w.win.OnFocus(w.notify)
+		go w.pollCICounts()
 		ready = true
 		for _, url := range pending {
-			a.handleOpenURL(url)
+			w.openURL(url)
 		}
 	})
 	if err := mygo.App.Run(); err != nil {
