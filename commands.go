@@ -158,6 +158,8 @@ var commands = func() []*command {
 			keys: []Binding{key(alt, ui.KeyC)}, run: func(a *App) { a.copyText(pageURL(a)) }},
 		{id: "actions", group: groupGeneral, title: "GitHub Actions runs", words: "ci workflows", icon: iconExternal,
 			run: func(a *App) { openBrowser(a.repo.url() + "/actions") }},
+		{id: "ci.count", group: groupGeneral, title: "Count CI runs", words: "github actions workflows running queued", icon: iconRefresh,
+			run: func(a *App) { a.startCICounts() }},
 		{id: "chatgpt", group: groupGeneral, title: "Review with ChatGPT", words: "ai review", icon: iconComment,
 			keys: []Binding{key(cmdShift, ui.KeyR)},
 			when: func(a *App) bool { _, ok := a.chatgptReviewShortcutTarget(); return ok },

@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -12,7 +11,7 @@ import (
 
 // Workspace is the window's tabs, one repository each. Every tab is an App
 // of its own, so a tab keeps its lists, pages, drafts and scroll while
-// another shows; only the one shown reads CI counts.
+// another shows.
 type Workspace struct {
 	win *mygo.Window
 	// bg tracks the workspace's background work, so tests can wait for it.
@@ -21,9 +20,7 @@ type Workspace struct {
 	postFn   func(func())
 	tabs     []*App
 	active   int
-	shown    *App
 	nextID   int
-	wake     chan struct{}
 	tabSaves orderedSave
 	// closed are the tabs closed, last last, for reopening.
 	closed []savedTab
@@ -64,11 +61,10 @@ type Workspace struct {
 
 func newWorkspace() *Workspace {
 	return &Workspace{
-		wake:     make(chan struct{}, 1),
 		tabSaves: orderedSave{what: "your tabs"}, favoriteSaves: orderedSave{what: "your favorites"},
 		keySaves: orderedSave{what: "your shortcuts"}, prefSaves: orderedSave{what: "your settings"},
-		drafts: map[string]map[int]string{},
-		keys:   newKeymap(),
+		drafts:  map[string]map[int]string{},
+		keys:    newKeymap(),
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
 	}
 }
@@ -109,12 +105,8 @@ func (w *Workspace) activate(i int) {
 		return
 	}
 	a := w.tabs[i]
-	changed := a != w.shown
-	w.active, w.shown = i, a
+	w.active = i
 	a.begin()
-	if changed && w.win != nil {
-		a.startCICounts()
-	}
 	w.rememberRepository(a.repo)
 	if w.win != nil {
 		w.win.SetTitle("GitHub · " + a.repo.String())
@@ -210,44 +202,6 @@ func (w *Workspace) view(c *ui.Context) {
 	// do not carry into another's.
 	ui.Column(c.Key(a.id)).Fill().AlignItems(ui.Stretch).Children(func() { a.view(c) })
 	w.savePreferences()
-}
-
-// pollCICounts reads the shown tab's CI counts every ciPollInterval while
-// the window shows. Hidden or minimized, it skips them, and catches up as
-// wake says the window is back.
-func (w *Workspace) pollCICounts() {
-	ticker := time.NewTicker(ciPollInterval)
-	defer ticker.Stop()
-	missed := false
-	poll := func() {
-		missed = !w.win.IsVisible() || w.win.IsMinimized()
-		if missed {
-			return
-		}
-		mygo.RunOnMain(func() {
-			if a := w.current(); a != nil {
-				a.startCICounts()
-			}
-		})
-	}
-	// The first read is activate's, as the first tab shows.
-	for {
-		select {
-		case <-ticker.C:
-			poll()
-		case <-w.wake:
-			if missed {
-				poll()
-			}
-		}
-	}
-}
-
-func (w *Workspace) notify() {
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
 }
 
 // save keeps the tabs for the next launch.

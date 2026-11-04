@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestReviewsLoadedAfterTabsShowInEveryTab(t *testing.T) {
@@ -63,5 +65,49 @@ func TestWorkspaceStorageErrorShowsInATab(t *testing.T) {
 	a.storageError = "disk full"
 	if a.storageProblem() != "disk full" {
 		t.Errorf("the tab's own error should come first: %q", a.storageProblem())
+	}
+}
+
+func TestCIRunsAreCountedOnlyWhenAsked(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "actions/runs": "3"}}
+	f.install(t)
+	w, q := testWorkspace(t)
+	v := w.show(Repository{"vlang", "v"}, KindPRs)
+	w.show(Repository{"vlang", "ui"}, KindPRs)
+	w.activate(w.find(v.repo))
+	v.changeRepository(Repository{"vlang", "pkg"})
+	countCalls := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		n := 0
+		for _, call := range f.calls {
+			if strings.Contains(strings.Join(call, " "), "actions/runs") {
+				n++
+			}
+		}
+		return n
+	}
+	for _, a := range w.tabs {
+		a.bg.Wait()
+	}
+	if n := countCalls(); n != 0 {
+		t.Fatalf("showing tabs and switching repositories read CI runs %d times", n)
+	}
+	tt := ui.NewTester(w.view, 1400, 800)
+	tt.Frame()
+	if err := tt.Click("GitHub Actions"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Counting runs…") {
+		t.Errorf("no progress shown: %q", tt.Texts())
+	}
+	v.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	tt.Frame()
+	if n := countCalls(); n != 2 || !v.ciCountsKnown || v.ciInProgress != 3 || v.ciQueued != 3 {
+		t.Errorf("after a click: %d calls, known %v, %d running, %d queued", n, v.ciCountsKnown, v.ciInProgress, v.ciQueued)
 	}
 }

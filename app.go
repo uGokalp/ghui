@@ -143,6 +143,10 @@ type App struct {
 	ciInProgress     int
 	ciQueued         int
 	ciCountsKnown    bool
+	// ciCountsLoading and ciCountsError are the count asked for last; the
+	// counts are read only when asked, as each costs two REST calls.
+	ciCountsLoading bool
+	ciCountsError   string
 
 	chatgptReviewError string
 	lastReviewPR       string
@@ -786,13 +790,12 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.loading, a.listCached, a.listReceived = false, false, false
 	a.openCount, a.closedCount = 0, 0
 	a.updated, a.storageError = "", ""
-	a.ciCountsKnown = false
+	a.ciCountsKnown, a.ciCountsLoading, a.ciCountsError = false, false, ""
 	a.changeState("OPEN")
 	if a.ws.win != nil && a.ws.current() == a {
 		a.ws.win.SetTitle("GitHub · " + repo.String())
 	}
 	clear(a.openCounts)
-	a.startCICounts()
 	a.startOpenCounts()
 	return true
 }
@@ -985,25 +988,32 @@ func (a *App) startCICounts() {
 		return
 	}
 	read, repo := a.reads.ciCounts.begin(), a.repo
+	a.ciCountsLoading, a.ciCountsError = true, ""
 	a.spawn(func() {
 		inProgress, queued, err := fetchCICounts(read.ctx, repo)
 		a.post(func() {
 			if !a.reads.ciCounts.accepts(read) {
 				return
 			}
-			a.ciCountsKnown = err == nil
-			if err == nil {
-				a.ciInProgress, a.ciQueued = inProgress, queued
+			a.ciCountsLoading = false
+			if err != nil {
+				a.ciCountsError = err.Error()
+				return
 			}
+			a.ciCountsKnown = true
+			a.ciInProgress, a.ciQueued = inProgress, queued
 		})
 	})
 }
 
 func (a *App) ciCountsLabel() string {
-	if !a.ciCountsKnown {
-		return "CI: –"
+	switch {
+	case a.ciCountsError != "":
+		return "could not count the runs: " + a.ciCountsError
+	case !a.ciCountsKnown:
+		return "not counted yet"
 	}
-	return "CI: " + strconv.Itoa(a.ciInProgress) + " running · " + strconv.Itoa(a.ciQueued) + " queued"
+	return strconv.Itoa(a.ciInProgress) + " running · " + strconv.Itoa(a.ciQueued) + " queued"
 }
 
 // ---- ChatGPT review ----

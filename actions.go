@@ -490,7 +490,6 @@ const (
 	ciCancelInterval = 400 * time.Millisecond
 	ciPageSize       = 100
 	ciMaxPages       = 10
-	ciPollInterval   = 30 * time.Second
 )
 
 func validCIStatus(status string) bool { return slices.Contains(ciActiveStatuses, status) }

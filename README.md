@@ -39,7 +39,8 @@ opened from Finder.
   reopens the last repository.
 - A sidebar with the repository, **Pull requests** and **Issues** (`⌘1`,
   `⌘2`) with their open counts, and the repository's running and queued
-  GitHub Actions runs, polled every 30 s, which open the Actions page.
+  GitHub Actions runs, counted when you click them (or run **Count CI runs**
+  from `⌘K`); right-click to open the Actions page.
 - Pull request rows as GitHub's: CI state by the title, labels, the author's
   association (Member, Contributor…), the review's verdict, linked issues.
   A pull request's page lists the checks of its last commit, failing first.

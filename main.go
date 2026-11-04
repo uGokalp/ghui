@@ -141,10 +141,6 @@ func run(dest GithubDestination, startURL string, state workspaceState, stateErr
 		} else {
 			a.openDestination(dest)
 		}
-		w.win.OnShow(w.notify)
-		w.win.OnRestore(w.notify)
-		w.win.OnFocus(w.notify)
-		go w.pollCICounts()
 		ready = true
 		for _, url := range pending {
 			w.openURL(url)

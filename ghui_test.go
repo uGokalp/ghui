@@ -458,7 +458,7 @@ func TestListView(t *testing.T) {
 	}
 	a.issues = page.Issues
 	tt := ui.NewTester(a.view, 1400, 800)
-	for _, text := range []string{"Add arm64", "Fix docs", "Conflicts", "bug", "review passed", "+10", "Open", "2", "Closed", "9", "vlang/", "Counting runs…"} {
+	for _, text := range []string{"Add arm64", "Fix docs", "Conflicts", "bug", "review passed", "+10", "Open", "2", "Closed", "9", "vlang/", "Count CI runs"} {
 		if !tt.HasText(text) {
 			t.Errorf("no %q in %q", text, tt.Texts())
 		}
@@ -932,7 +932,7 @@ func TestWorkspaceTabs(t *testing.T) {
 	w.activate(w.find(v.repo))
 
 	w.close(w.active)
-	if len(w.tabs) != 3 || w.current().repo == v.repo || w.shown != w.current() {
+	if len(w.tabs) != 3 || w.current().repo == v.repo {
 		t.Errorf("close left %d tabs, showing %v", len(w.tabs), w.current().repo)
 	}
 	w.closeOthers(w.active)

@@ -190,13 +190,21 @@ func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 		iconButton(c, iconSearch, "Search commands, "+a.kind.Plural()+" and files"+a.hint("palette")).OnClick(a.togglePalette)
 		iconButton(c, iconSettings, "Settings"+a.hint("settings")).OnClick(func() { a.ws.openSettings(settingsGeneral) })
 		ui.Spacer(c)
-		actions := a.repo.url() + "/actions"
 		ci := ui.ButtonBase(c).Height(26).Padding(0, 2).Radius(6).AlignItems(ui.Center).Label("GitHub Actions").
-			Tooltip("GitHub Actions: " + a.ciCountsLabel() + "\nOpen the runs on GitHub")
+			Tooltip("GitHub Actions: " + a.ciCountsLabel() + "\nClick to count the runs" + a.hint("ci.count") + ", right-click to open them")
 		ci.Background(ci.AnimateColor("bg", either(ci.Hovered(), pal.rowHover, ui.Transparent), quick))
-		ci.OnClick(func() { openBrowser(actions) }).Children(func() {
-			if !a.ciCountsKnown {
+		ci.ContextMenu(func(m *ui.Menu) {
+			if m.Item("Open Runs on GitHub").Chosen() {
+				openBrowser(a.repo.url() + "/actions")
+			}
+		})
+		ci.OnClick(a.startCICounts).Children(func() {
+			switch {
+			case a.ciCountsLoading:
 				ui.Text(c, "Counting runs…").FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
+				return
+			case !a.ciCountsKnown:
+				ui.Text(c, either(a.ciCountsError != "", "CI runs unavailable", "Count CI runs")).FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
 				return
 			}
 			ciChip(c, pal, pal.attention, a.ciInProgress, "running")
