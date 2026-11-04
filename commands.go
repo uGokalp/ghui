@@ -266,7 +266,7 @@ var commandsByID = func() map[string]*command {
 
 func commandByID(id string) *command { return commandsByID[id] }
 
-func (a *App) bindings(cmd *command) []Binding { return a.ws.bindings(cmd) }
+func (a *App) bindings(cmd *command) []Binding { return a.ws.keys.of(cmd) }
 
 // hint is a command's first key for a tooltip, as " (⌘R)".
 func (a *App) hint(id string) string {
@@ -291,50 +291,16 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.ws.settings.open {
 		return
 	}
-	typing := a.typing(c)
-	for _, cmd := range commands {
-		if !cmd.enabled(a) {
-			continue
-		}
-		for _, b := range a.bindings(cmd) {
-			if typing && !b.whileTyping() || a.menuHas(b) {
-				continue
-			}
-			if c.Shortcut(b.Mods, b.Key) {
-				cmd.run(a)
-				break
-			}
+	ran := map[*command]bool{}
+	for _, use := range a.ws.keys.listening(a.enabled, a.typing(c)) {
+		if !ran[use.cmd] && c.Shortcut(use.key.Mods, use.key.Key) {
+			ran[use.cmd] = true
+			use.cmd.run(a)
 		}
 	}
 }
 
-func (a *App) menuHas(b Binding) bool {
-	_, ok := a.ws.menuKeys[b]
-	return ok
-}
-
-// runBinding runs the command that b is the key of here, as a menu item
-// chosen by its key does.
-func (a *App) runBinding(b Binding) bool {
-	for _, cmd := range commands {
-		if cmd.enabled(a) && slices.Contains(a.bindings(cmd), b) {
-			cmd.run(a)
-			return true
-		}
-	}
-	return false
-}
-
-// conflicts are the commands that b already runs where cmd could run.
-func (w *Workspace) conflicts(cmd *command, b Binding) []*command {
-	var out []*command
-	for _, other := range commands {
-		if other != cmd && other.scope.overlaps(cmd.scope) && slices.Contains(w.bindings(other), b) {
-			out = append(out, other)
-		}
-	}
-	return out
-}
+func (a *App) enabled(cmd *command) bool { return cmd.enabled(a) }
 
 func (a *App) commandWords(cmd *command) string {
 	return strings.Join([]string{cmd.title, cmd.words, cmd.group, a.keysLabel(cmd)}, " ")

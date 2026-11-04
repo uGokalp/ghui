@@ -69,6 +69,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   ⌘K palette, the menu bar (`menu.go`) and Settings all read this list;
   add a command here rather than a `c.Shortcut` in a view. `keys.go` names
   keys (saved as `cmd+shift+r`, shown as ⇧⌘R) and says which a menu takes.
+- `keymap.go`: every command's keys as one value (`w.keys`): defaults and the
+  user's changes, scoped conflicts, which key the menu holds and which
+  command a key runs. Pure; `keymap_test.go` tests it without an `App`.
 - `settings.go`: ⌘, Settings: recording shortcuts (a key taken from a
   command where both can run moves, with a notice), and the general
   preferences, all kept in SQLite's `settings`.

@@ -47,8 +47,8 @@ func TestWorkspaceStateRoundTrip(t *testing.T) {
 	if !slices.Equal(w.favorites, []Repository{other}) || !slices.Contains(w.recentRepos, other) || w.reviews[review.Key] != review {
 		t.Errorf("favorites %v, recent %v, reviews %v", w.favorites, w.recentRepos, w.reviews)
 	}
-	if w.diffLayout != 1 || w.bindings(commandByID("refresh"))[0] != key(ui.Cmd, ui.KeyT) {
-		t.Errorf("settings: layout %d, refresh keys %v", w.diffLayout, w.bindings(commandByID("refresh")))
+	if w.diffLayout != 1 || w.keys.of(commandByID("refresh"))[0] != key(ui.Cmd, ui.KeyT) {
+		t.Errorf("settings: layout %d, refresh keys %v", w.diffLayout, w.keys.of(commandByID("refresh")))
 	}
 }
 

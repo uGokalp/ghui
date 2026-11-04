@@ -49,7 +49,6 @@ func (w *Workspace) menu() *mygo.Menu {
 	}
 	bar = append(bar, &mygo.MenuItem{Role: mygo.RoleWindowMenu})
 	w.menuItems = items
-	w.onKeysChanged = w.updateMenuKeys
 	w.updateMenuKeys()
 	menu := mygo.NewMenu(bar)
 	w.menuBuilt = true
@@ -59,17 +58,13 @@ func (w *Workspace) menu() *mygo.Menu {
 // updateMenuKeys gives the menu's items their commands' keys, each key to
 // one item only.
 func (w *Workspace) updateMenuKeys() {
-	clear(w.menuKeys)
-	for _, id := range slices.Sorted(maps.Keys(w.menuItems)) {
+	given := w.keys.giveMenu(slices.Sorted(maps.Keys(w.menuItems)))
+	for id, it := range w.menuItems {
 		accelerator := ""
-		for _, b := range w.bindings(commandByID(id)) {
-			if _, taken := w.menuKeys[b]; !taken && b.accelerator() != "" {
-				accelerator = b.accelerator()
-				w.menuKeys[b] = id
-				break
-			}
+		if b, ok := given[id]; ok {
+			accelerator = b.accelerator()
 		}
-		if it := w.menuItems[id]; !w.menuBuilt {
+		if !w.menuBuilt {
 			it.Accelerator = accelerator
 		} else {
 			it.SetAccelerator(accelerator)
@@ -86,16 +81,18 @@ func (w *Workspace) choose(id string) {
 	if a == nil || cmd == nil {
 		return
 	}
-	i := slices.IndexFunc(w.bindings(cmd), func(b Binding) bool { return w.menuKeys[b] == id })
+	b, held := w.keys.menuKey(id)
 	switch {
 	case w.settings.recording != "":
-		if i >= 0 {
-			w.record(w.bindings(cmd)[i])
+		if held {
+			w.record(b)
 		}
 	case w.settings.open && id != "settings" && id != "shortcuts":
 	case cmd.enabled(a):
 		cmd.run(a)
-	case i >= 0:
-		a.runBinding(w.bindings(cmd)[i])
+	case held:
+		if other := w.keys.command(b, a.enabled); other != nil {
+			other.run(a)
+		}
 	}
 }

@@ -128,7 +128,7 @@ func TestTabsScreenshot(t *testing.T) {
 	tt.Frame()
 	savePNG(t, tt, "list_keyboard.png")
 	w.openSettings(settingsShortcuts)
-	w.keys["refresh"] = []Binding{key(ui.Cmd, ui.KeyR)}
+	w.keys.overrides["refresh"] = []Binding{key(ui.Cmd, ui.KeyR)}
 	tt.Frame()
 	tt.Advance(1e9)
 	tt.Frame()

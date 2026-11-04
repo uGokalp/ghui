@@ -40,7 +40,7 @@ func TestDefaultShortcutsDoNotConflict(t *testing.T) {
 			t.Errorf("command %q has no title or action", cmd.id)
 		}
 		for _, b := range cmd.keys {
-			for _, other := range a.ws.conflicts(cmd, b) {
+			for _, other := range a.ws.keys.conflicts(cmd, b) {
 				t.Errorf("%s is both %q and %q", b.Label(), cmd.id, other.id)
 			}
 		}
@@ -156,11 +156,11 @@ func TestRecordShortcutInSettings(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyT)
 	tt.Frame()
-	if got := w.bindings(refresh); got[0] != key(ui.Cmd, ui.KeyT) || len(got) != 2 {
+	if got := w.keys.of(refresh); got[0] != key(ui.Cmd, ui.KeyT) || len(got) != 2 {
 		t.Errorf("refresh keys = %v", got)
 	}
-	if len(w.bindings(commandByID("tab.new"))) != 0 || !strings.Contains(w.settings.notice, "New tab") {
-		t.Errorf("⌘T should be taken from New tab: %v, %q", w.bindings(commandByID("tab.new")), w.settings.notice)
+	if len(w.keys.of(commandByID("tab.new"))) != 0 || !strings.Contains(w.settings.notice, "New tab") {
+		t.Errorf("⌘T should be taken from New tab: %v, %q", w.keys.of(commandByID("tab.new")), w.settings.notice)
 	}
 
 	w.settings.open = false
@@ -182,12 +182,12 @@ func TestRecordShortcutInSettings(t *testing.T) {
 	}
 	restored := newWorkspace()
 	restored.applySettings(savedState(t, a.ws).settings)
-	if got := restored.bindings(refresh); len(got) != 2 || got[0] != key(ui.Cmd, ui.KeyT) {
+	if got := restored.keys.of(refresh); len(got) != 2 || got[0] != key(ui.Cmd, ui.KeyT) {
 		t.Errorf("saved refresh keys = %v", got)
 	}
 
 	w.resetKeys()
-	if len(w.keys) != 0 || w.bindings(refresh)[0] != key(ui.Cmd, ui.KeyR) {
+	if len(w.keys.overrides) != 0 || w.keys.of(refresh)[0] != key(ui.Cmd, ui.KeyR) {
 		t.Errorf("reset left %v", w.keys)
 	}
 }

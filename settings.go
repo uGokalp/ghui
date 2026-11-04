@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -40,49 +38,23 @@ func (w *Workspace) openSettings(section settingsSection) {
 	}
 }
 
-func (w *Workspace) bindings(cmd *command) []Binding {
-	if keys, ok := w.keys[cmd.id]; ok {
-		return keys
-	}
-	return cmd.keys
-}
-
-func (w *Workspace) customized(cmd *command) bool {
-	_, ok := w.keys[cmd.id]
-	return ok
-}
-
-// setKeys gives a command its keys; its defaults drop what it kept of the
-// user's.
 func (w *Workspace) setKeys(cmd *command, keys []Binding) {
-	if slices.Equal(keys, cmd.keys) {
-		delete(w.keys, cmd.id)
-	} else {
-		w.keys[cmd.id] = keys
-	}
+	w.keys.set(cmd, keys)
 	w.keysChanged()
 }
 
 func (w *Workspace) resetKeys() {
-	clear(w.keys)
+	w.keys.reset()
 	w.settings.notice = ""
 	w.keysChanged()
 }
 
+// keysChanged gives the menu the keys as they now are, and keeps them.
 func (w *Workspace) keysChanged() {
-	if w.onKeysChanged != nil {
-		w.onKeysChanged()
+	if w.menuItems != nil {
+		w.updateMenuKeys()
 	}
-	saved := map[string][]string{}
-	for id, keys := range w.keys {
-		names := []string{}
-		for _, b := range keys {
-			names = append(names, b.String())
-		}
-		saved[id] = names
-	}
-	data, _ := json.Marshal(saved)
-	value := string(data)
+	value := w.keys.saved()
 	w.keySaves.run(w, func() error { return storeSettings(map[string]string{"keybindings": value}) })
 }
 
@@ -100,48 +72,19 @@ func (w *Workspace) record(b Binding) {
 		return
 	}
 	var taken []string
-	for _, other := range w.conflicts(cmd, b) {
-		w.setKeys(other, slices.DeleteFunc(slices.Clone(w.bindings(other)), func(k Binding) bool { return k == b }))
+	for _, other := range w.keys.assign(cmd, s.slot, b) {
 		taken = append(taken, "“"+other.title+"”")
 	}
-	keys := slices.Clone(w.bindings(cmd))
-	keys = slices.DeleteFunc(keys, func(k Binding) bool { return k == b })
-	if s.slot < len(keys) {
-		keys[s.slot] = b
-	} else {
-		keys = append(keys, b)
-	}
-	w.setKeys(cmd, keys)
+	w.keysChanged()
 	if len(taken) > 0 {
 		s.notice = b.Label() + " was taken from " + strings.Join(taken, ", ") + "."
 	}
 }
 
 func (w *Workspace) removeKey(cmd *command, slot int) {
-	keys := slices.Clone(w.bindings(cmd))
-	if slot < len(keys) {
-		w.setKeys(cmd, slices.Delete(keys, slot, slot+1))
-	}
+	w.keys.remove(cmd, slot)
+	w.keysChanged()
 	w.settings.recording = ""
-}
-
-func (w *Workspace) loadKeys(saved string) {
-	var stored map[string][]string
-	if json.Unmarshal([]byte(saved), &stored) != nil {
-		return
-	}
-	for id, names := range stored {
-		if commandByID(id) == nil {
-			continue
-		}
-		keys := []Binding{}
-		for _, n := range names {
-			if b, ok := parseBinding(n); ok {
-				keys = append(keys, b)
-			}
-		}
-		w.keys[id] = keys
-	}
 }
 
 // savePreferences keeps the general settings for the next launch, once
@@ -159,7 +102,7 @@ func (w *Workspace) savePreferences() {
 
 func (w *Workspace) applySettings(saved map[string]string) {
 	if v, ok := saved["keybindings"]; ok {
-		w.loadKeys(v)
+		w.keys.load(v)
 	}
 	if n, err := strconv.Atoi(saved["density"]); err == nil {
 		w.density = min(max(n, 0), 1)
@@ -240,7 +183,7 @@ func (a *App) shortcutSettings(c *ui.Context, pal *palette) {
 	s := &w.settings
 	settingsHeader(c, pal, "Keyboard shortcuts", "Click a key to record another. Esc cancels, ⌫ removes it.", func() {
 		reset := ui.ButtonBase(c).Height(28).Padding(0, 10).Radius(7).Border(1, pal.divider).Label("Reset all shortcuts").
-			Tooltip("Give every command its default keys").Disabled(len(w.keys) == 0)
+			Tooltip("Give every command its default keys").Disabled(len(w.keys.overrides) == 0)
 		reset.Background(reset.AnimateColor("bg", either(reset.Hovered(), pal.rowHover, ui.Transparent), quick))
 		if reset.IsDisabled() {
 			reset.Opacity(0.45)
@@ -285,7 +228,7 @@ func (a *App) shortcutSettings(c *ui.Context, pal *palette) {
 func (a *App) shortcutRow(c *ui.Context, pal *palette, cmd *command, divider bool) {
 	w := a.ws
 	s := &w.settings
-	keys := w.bindings(cmd)
+	keys := w.keys.of(cmd)
 	recording := s.recording == cmd.id
 	row := ui.Row(c.Key(cmd.id)).MinHeight(44).Padding(6, 10, 6, 14).Gap(10).AlignItems(ui.Center)
 	if divider {
@@ -317,9 +260,9 @@ func (a *App) shortcutRow(c *ui.Context, pal *palette, cmd *command, divider boo
 		if !hovered || recording {
 			add.Invisible()
 		}
-		add.OnClick(func() { w.startRecording(cmd, len(w.bindings(cmd))) })
+		add.OnClick(func() { w.startRecording(cmd, len(w.keys.of(cmd))) })
 		reset := iconButton(c, iconUndo, "Reset to "+keysText(cmd.keys)).Shrink(0)
-		if !w.customized(cmd) {
+		if !w.keys.customized(cmd) {
 			reset.Invisible()
 		}
 		reset.OnClick(func() { w.setKeys(cmd, cmd.keys) })
@@ -339,7 +282,7 @@ func keysText(keys []Binding) string {
 
 func (a *App) keyChip(c *ui.Context, pal *palette, cmd *command, i int, b Binding) {
 	w := a.ws
-	conflict := len(w.conflicts(cmd, b)) > 0
+	conflict := len(w.keys.conflicts(cmd, b)) > 0
 	chip := ui.ButtonBase(c.Key("key"+itoa(i))).Height(26).Padding(0, 9).Radius(6).Center().Shrink(0).
 		Label(b.Label() + " for " + cmd.title).Tooltip("Click to change, right-click for more")
 	chip.Border(1, either(conflict, pal.attention, pal.divider))

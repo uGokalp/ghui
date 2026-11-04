@@ -28,13 +28,8 @@ type Workspace struct {
 	// closed are the tabs closed, last last, for reopening.
 	closed []savedTab
 
-	// keys are the user's keys of the commands whose defaults they changed.
-	keys          map[string][]Binding
-	keySaves      orderedSave
-	onKeysChanged func()
-	// menuKeys are the keys the menu bar has, by the command it gives each
-	// to; the views leave them to it.
-	menuKeys  map[Binding]string
+	keys      keymap
+	keySaves  orderedSave
 	menuItems map[string]*mygo.MenuItem
 	menuBuilt bool
 	settings  settingsState
@@ -73,7 +68,7 @@ func newWorkspace() *Workspace {
 		tabSaves: orderedSave{what: "your tabs"}, favoriteSaves: orderedSave{what: "your favorites"},
 		keySaves: orderedSave{what: "your shortcuts"}, prefSaves: orderedSave{what: "your settings"},
 		drafts: map[string]map[int]string{},
-		keys:   map[string][]Binding{}, menuKeys: map[Binding]string{},
+		keys:   newKeymap(),
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
 	}
 }
