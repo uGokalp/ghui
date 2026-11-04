@@ -92,16 +92,19 @@ type ReactionGroup struct {
 }
 
 type Issue struct {
-	Kind         ItemKind
-	Number       int
-	Title        string
-	Body         string `json:",omitempty"`
-	URL          string
-	State        string
-	StateReason  string
-	CreatedAt    string
-	UpdatedAt    string
-	Author       string
+	Kind        ItemKind
+	Number      int
+	Title       string
+	Body        string `json:",omitempty"`
+	URL         string
+	State       string
+	StateReason string
+	CreatedAt   string
+	UpdatedAt   string
+	Author      string
+	// AuthorAvatar is the address of the author's picture.
+	AuthorAvatar string `json:",omitempty"`
+	AuthorBot    bool   `json:",omitempty"`
 	Labels       []Label
 	Assignees    []string
 	Milestone    string

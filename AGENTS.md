@@ -44,6 +44,8 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 - `links.go`: GitHub URL parsing and Markdown reference linking. Uploaded
   images (`user-attachments`) and files in a repository load through `gh`
   (`loadImage`), so a private repository's show.
+- `avatars.go`: people's pictures, loaded once per address for every tab
+  (`w.avatar`), drawn in a discussion card's header with `ui.Avatar`.
 - `chatgpt.go`: the ChatGPT review flow and Firefox history lookup.
 - `theme.go`: kero's look: the wash, the card, the palette (light and dark).
 - `chrome.go`: the window's shell, the card's toolbar, tabs, animations.
@@ -55,7 +57,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   The detail is one `ui.List` too (header, description, comments, form),
   so a long thread builds only the cards in view.
 - `pr.go`: what pull requests show beyond issues: GitHub-style labels, the
-  author's association, the review's verdict, CI state and the checks card.
+  author's association, the review's verdict, CI state, the branch line
+  under the title and the merge box under the conversation (review,
+  checks, conflicts, Squash and merge), as GitHub's.
 - `palette.go`: the ⌘K command palette: commands, loaded items, diff files;
   in its repository mode (⌘O), the repositories to switch to.
 - `tabs.go`: `Workspace`, the window's tabs: one `App` per repository, so a

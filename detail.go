@@ -17,13 +17,13 @@ const (
 	nextCommentBatch  = 20
 )
 
-const issueCommentFields = `id body createdAt url author { login } ` + reactionGroupFields
+const issueCommentFields = `id body createdAt url ` + authorFields + ` ` + reactionGroupFields
 
 const issueBodyQuery = `query IssueBody($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
       number title body url state stateReason createdAt updatedAt
-      author { login }
+      ` + authorFields + `
       labels(first: 20) { nodes { name color } }
       assignees(first: 20) { nodes { login } }
       milestone { title }
@@ -52,7 +52,7 @@ const pullRequestBodyQuery = `query PullRequestBody($owner: String!, $name: Stri
       __typename number totalCommentsCount title body url state isDraft mergeable createdAt updatedAt
       baseRefName headRefName headRefOid additions deletions changedFiles
       mergedAt mergedBy { login }
-      author { login }
+      ` + authorFields + `
       labels(first: 20) { nodes { name color } }
       assignees(first: 20) { nodes { login } }
       milestone { title }
@@ -63,7 +63,7 @@ const pullRequestBodyQuery = `query PullRequestBody($owner: String!, $name: Stri
   }
 }`
 
-const reviewCommentFields = `id body createdAt path line originalLine url author { login } ` + reactionGroupFields
+const reviewCommentFields = `id body createdAt path line originalLine url ` + authorFields + ` ` + reactionGroupFields
 
 const pullRequestCommentsQuery = `query PullRequestComments($owner: String!, $name: String!, $number: Int!, $cursor: String, $reviewCursor: String, $first: Int!, $loadComments: Boolean!, $loadReviews: Boolean!) {
   repository(owner: $owner, name: $name) {
@@ -77,7 +77,7 @@ const pullRequestCommentsQuery = `query PullRequestComments($owner: String!, $na
       reviews(first: $first, after: $reviewCursor, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) @include(if: $loadReviews) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id body submittedAt state url author { login }
+          id body submittedAt state url ` + authorFields + `
           ` + reactionGroupFields + `
           comments(first: 100) {
             pageInfo { hasNextPage endCursor }
@@ -113,11 +113,14 @@ type Comment struct {
 	Body      string
 	CreatedAt string
 	Author    string
-	Kind      CommentKind
-	State     string
-	Path      string
-	Line      int
-	URL       string
+	// AuthorAvatar is the address of the author's picture.
+	AuthorAvatar string `json:",omitempty"`
+	AuthorBot    bool   `json:",omitempty"`
+	Kind         CommentKind
+	State        string
+	Path         string
+	Line         int
+	URL          string
 	// Posted is the detail generation when this app added the comment; 0 if fetched.
 	Posted    int
 	Reactions []ReactionGroup
@@ -305,7 +308,7 @@ func decodeComments(nodes []gqlComment, kind CommentKind) ([]Comment, error) {
 		if line <= 0 {
 			line = n.OriginalLine
 		}
-		out = append(out, Comment{ID: n.ID, Body: n.Body, CreatedAt: n.CreatedAt, Author: login(n.Author), Kind: kind,
+		out = append(out, Comment{ID: n.ID, Body: n.Body, CreatedAt: n.CreatedAt, Author: login(n.Author), AuthorAvatar: avatarURL(n.Author), AuthorBot: isBot(n.Author), Kind: kind,
 			Path: n.Path, Line: line, URL: n.URL, Reactions: decodeReactionGroups(n.ReactionGroups)})
 	}
 	return out, nil
@@ -378,7 +381,7 @@ func decodePRDiscussion(item *gqlDetail, detail IssueDetail) (IssueDetail, error
 			// A blank review is a container for inline comments, not a blank card.
 			if strings.TrimSpace(review.Body) != "" || len(reactions) > 0 {
 				comments = append(comments, Comment{ID: review.ID, Body: review.Body, CreatedAt: review.SubmittedAt, URL: review.URL,
-					Author: login(review.Author), Kind: CommentReview, State: review.State, Reactions: reactions})
+					Author: login(review.Author), AuthorAvatar: avatarURL(review.Author), AuthorBot: isBot(review.Author), Kind: CommentReview, State: review.State, Reactions: reactions})
 			}
 			if review.Comments == nil {
 				return IssueDetail{}, errors.New("GitHub’s response did not contain review comments.")

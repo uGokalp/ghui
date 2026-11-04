@@ -72,8 +72,14 @@ const pullRequestsQuery = `query PullRequests($owner: String!, $name: String!, $
 }`
 
 type gqlLogin struct {
-	Login string `json:"login"`
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatarUrl"`
+	Typename  string `json:"__typename"`
 }
+
+// authorFields asks an author's picture and kind, which a discussion's
+// cards show.
+const authorFields = `author { login avatarUrl(size: 80) __typename }`
 
 type gqlReactionGroup struct {
 	Content          string `json:"content"`
@@ -201,6 +207,15 @@ func login(l *gqlLogin) string {
 	return l.Login
 }
 
+func avatarURL(l *gqlLogin) string {
+	if l == nil {
+		return ""
+	}
+	return l.AvatarURL
+}
+
+func isBot(l *gqlLogin) bool { return l != nil && l.Typename == "Bot" }
+
 func decodeReactionGroups(groups []gqlReactionGroup) []ReactionGroup {
 	var out []ReactionGroup
 	for _, g := range groups {
@@ -246,6 +261,7 @@ func (n gqlIssue) issue() (Issue, error) {
 		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, Author: login(n.Author), Comments: n.commentCount(),
 		Reactions: decodeReactionGroups(n.ReactionGroups), IsDraft: n.IsDraft, Mergeable: n.Mergeable,
 		BaseRef: n.BaseRefName, HeadRef: n.HeadRefName, HeadOID: n.HeadRefOid, MergedAt: n.MergedAt,
+		AuthorAvatar: avatarURL(n.Author), AuthorBot: isBot(n.Author),
 		MergedBy: login(n.MergedBy), Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles,
 	}
 	if n.Typename == "PullRequest" {

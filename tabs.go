@@ -57,6 +57,10 @@ type Workspace struct {
 	accountRepos      []Repository
 	accountReposAsked bool
 	accountReposError string
+
+	// avatars are the people's pictures, by address, nil until loaded or
+	// when they could not be.
+	avatars map[string]*ui.Bitmap
 }
 
 func newWorkspace() *Workspace {
@@ -66,6 +70,7 @@ func newWorkspace() *Workspace {
 		drafts:  map[string]map[int]string{},
 		keys:    newKeymap(),
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
+		avatars: map[string]*ui.Bitmap{},
 	}
 }
 

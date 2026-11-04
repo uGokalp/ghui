@@ -261,7 +261,7 @@ func TestDecodePage(t *testing.T) {
 }
 
 const prComments = `{"data":{"repository":{"issue":{"__typename":"PullRequest","number":7,"totalCommentsCount":3,
-"comments":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cc"},"nodes":[{"id":"IC_1","body":"Looks good","createdAt":"2024-05-03T00:00:00Z","author":{"login":"bob"},"reactionGroups":[]}]},
+"comments":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cc"},"nodes":[{"id":"IC_1","body":"Looks good","createdAt":"2024-05-03T00:00:00Z","author":{"login":"bob","avatarUrl":"https://avatars.example/bob","__typename":"Bot"},"reactionGroups":[]}]},
 "reviews":{"pageInfo":{"hasNextPage":true,"endCursor":"rc"},"nodes":[
 {"id":"R_1","body":"Please fix","submittedAt":"2024-05-02T00:00:00Z","state":"CHANGES_REQUESTED","author":{"login":"eve"},"reactionGroups":[],
  "comments":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"id":"RC_1","body":"here","createdAt":"2024-05-02T00:00:00Z","path":"a.v","line":null,"originalLine":4,"url":"https://github.com/vlang/v/pull/7#r1","author":{"login":"eve"},"reactionGroups":[]}]}},
@@ -290,6 +290,9 @@ func TestDecodePRDiscussion(t *testing.T) {
 	args := strings.Join(detailArgs(DetailRequest{Kind: KindPRs, Repo: Repository{"vlang", "v"}, Number: 7, Cursor: detail.Cursor}, PartComments), " ")
 	if !strings.Contains(args, "loadComments=false") || !strings.Contains(args, "reviewCursor=rc") {
 		t.Errorf("next page args = %s", args)
+	}
+	if bob, eve := detail.Comments[2], detail.Comments[0]; !bob.AuthorBot || bob.AuthorAvatar != "https://avatars.example/bob" || eve.AuthorBot {
+		t.Errorf("authors = %+v, %+v", bob, eve)
 	}
 	inline := detail.Comments[1]
 	if inline.Line != 4 || !strings.HasPrefix(inline.displayBody(), "Comment on [a.v:4](https://github.com/vlang/v/pull/7#r1)") {
