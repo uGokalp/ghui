@@ -31,6 +31,10 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 - `reads.go`: the read slot: one per kind of read in a tab. Beginning a read
   cancels the one before; results carry its token and stale ones are dropped.
   `App.reads.cancel()` stops every read, as a tab retires or switches repository.
+- `writes.go`: writes from the app's side: `startWrite` runs one and lands it,
+  patching every copy of the item (moving it between Open and Closed by its
+  state) and superseding older reads; a write supplies only its `gh` call and
+  its item patch. Comments land on their own, kept until a read includes them.
 - `actions.go`: writes (close, merge, ready, comment), diff, CI runs.
 - `store.go`: the SQLite cache (MyGo's sqlite plugin, no cgo).
 - `links.go`: GitHub URL parsing and Markdown reference linking.

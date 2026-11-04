@@ -33,45 +33,6 @@ type CachedDetail struct {
 	CommentsLoaded bool
 }
 
-// writeOp tracks one kind of write to GitHub: only one runs at a time, and
-// its errors are kept per issue or PR.
-type writeOp struct {
-	loading    bool
-	generation int
-	number     int
-	errors     map[int]string
-}
-
-func newWriteOp() writeOp { return writeOp{errors: map[int]string{}} }
-
-func (o *writeOp) begin(number int) int {
-	o.generation++
-	o.loading = true
-	o.number = number
-	delete(o.errors, number)
-	return o.generation
-}
-
-// finish reports whether the result belongs to the write in progress.
-func (o *writeOp) finish(generation, number int, err error) bool {
-	if !o.loading || generation != o.generation || number != o.number {
-		return false
-	}
-	o.loading = false
-	if err != nil {
-		o.errors[number] = err.Error()
-		return false
-	}
-	delete(o.errors, number)
-	return true
-}
-
-func (o *writeOp) reset() {
-	o.generation++
-	o.loading = false
-	clear(o.errors)
-}
-
 type App struct {
 	win *mygo.Window
 	ws  *Workspace
@@ -921,105 +882,6 @@ func (a *App) markingReady() bool {
 	return a.kind == KindPRs && a.readyOp.loading && a.readyOp.number == a.activeIssue
 }
 
-// startClose closes the open issue or PR on GitHub.
-func (a *App) startClose() {
-	op, can := &a.closeOp, a.canCloseIssue()
-	if a.kind == KindPRs {
-		op, can = &a.closePROp, a.canClosePR()
-	}
-	if !can {
-		return
-	}
-	issue, repo := a.detail.Issue, a.repo
-	generation := op.begin(issue.Number)
-	a.spawn(func() {
-		closed, storageError, err := closeItem(repo, issue)
-		a.post(func() {
-			if repo != a.repo || !op.finish(generation, issue.Number, err) {
-				return
-			}
-			a.applyClosed(closed, storageError)
-		})
-	})
-}
-
-func issueWithClosure(issue, closed Issue) Issue {
-	// Keep replies and metadata that may have changed while the write was running.
-	issue.State, issue.StateReason, issue.UpdatedAt = closed.State, closed.StateReason, closed.UpdatedAt
-	issue.MergedAt = closed.MergedAt
-	return issue
-}
-
-func closedIssuePage(page IssuePage, issue Issue, state, sort string) IssuePage {
-	issues := filterIssues(page.Issues, func(i Issue) bool { return i.Number != issue.Number })
-	if state == "CLOSED" {
-		issues = append(issues, issue)
-	}
-	page.Issues = sortIssues(issues, sort)
-	page.OpenCount = max(0, page.OpenCount-1)
-	page.ClosedCount++
-	return page
-}
-
-// applyClosed moves a closed or merged item to the Closed lists and stops
-// reads begun before the write, so they cannot restore OPEN.
-func (a *App) applyClosed(result Issue, storageError string) {
-	if storageError != "" {
-		a.storageError = storageError
-	}
-	number, kind := result.Number, result.Kind
-	issue := result
-	if cached, ok := a.detailCache[number]; ok && cached.Detail.Issue.Kind == kind {
-		issue = issueWithClosure(cached.Detail.Issue, result)
-		cached.Detail.Issue = issue
-		a.detailCache[number] = cached
-	}
-	for _, state := range []string{"OPEN", "CLOSED"} {
-		key := kind.key() + "_" + state
-		if page, ok := a.listCache[key]; ok {
-			a.listCache[key] = closedIssuePage(page, issue, state, a.sort)
-		}
-	}
-	if a.kind != kind {
-		return
-	}
-	a.reads.list.cancel()
-	a.loading = false
-	page := closedIssuePage(IssuePage{Issues: a.issues, OpenCount: a.openCount, ClosedCount: a.closedCount}, issue, a.state, a.sort)
-	a.issues, a.openCount, a.closedCount = page.Issues, page.OpenCount, page.ClosedCount
-	delete(a.selected, number)
-	if a.activeIssue == number {
-		a.stopDetail()
-		a.detail.Issue = issueWithClosure(a.detail.Issue, result)
-	}
-	a.startFetch(false)
-	if a.activeIssue == number {
-		a.startDetailFetch(false)
-	}
-}
-
-func (a *App) startSquashMerge(issue Issue) {
-	repo := a.repo
-	generation := a.mergeOp.begin(issue.Number)
-	a.spawn(func() {
-		merged, storageError, err := squashMerge(repo, issue)
-		a.post(func() {
-			if repo != a.repo {
-				return
-			}
-			if !a.mergeOp.finish(generation, issue.Number, err) {
-				if err != nil {
-					// The head may have moved; look the PR up again before offering a retry.
-					delete(a.mergeInfos, issue.Number)
-					delete(a.mergeInfoFailed, issue.Number)
-				}
-				return
-			}
-			a.applyClosed(merged, storageError)
-		})
-	})
-}
-
 func (a *App) squashMergeCurrent() {
 	if a.canSquashMerge() {
 		a.startSquashMerge(a.detail.Issue)
@@ -1097,74 +959,6 @@ func (a *App) resetMergeInfos() {
 	clear(a.mergeInfoFailed)
 }
 
-func (a *App) startMarkReady() {
-	if !a.canMarkReady() {
-		return
-	}
-	issue, repo := a.detail.Issue, a.repo
-	generation := a.readyOp.begin(issue.Number)
-	a.spawn(func() {
-		ready, storageError, err := markReady(repo, issue)
-		a.post(func() {
-			if repo != a.repo || !a.readyOp.finish(generation, issue.Number, err) {
-				return
-			}
-			a.applyReady(ready, storageError)
-		})
-	})
-}
-
-func issueMarkedReady(issue, ready Issue) Issue {
-	// Preserve metadata and replies that changed while the request was running.
-	issue.IsDraft = false
-	if ready.UpdatedAt > issue.UpdatedAt {
-		issue.UpdatedAt = ready.UpdatedAt
-	}
-	return issue
-}
-
-func readyPage(issues []Issue, ready Issue, sort string) []Issue {
-	issues = slices.Clone(issues)
-	for i, issue := range issues {
-		if issue.Number == ready.Number {
-			issues[i] = issueMarkedReady(issue, ready)
-		}
-	}
-	return sortIssues(issues, sort)
-}
-
-func (a *App) applyReady(ready Issue, storageError string) {
-	if storageError != "" {
-		a.storageError = storageError
-	}
-	for _, state := range []string{"OPEN", "CLOSED"} {
-		key := "prs_" + state
-		if page, ok := a.listCache[key]; ok {
-			page.Issues = readyPage(page.Issues, ready, a.sort)
-			a.listCache[key] = page
-		}
-	}
-	if cached, ok := a.detailCache[ready.Number]; ok && cached.Detail.Issue.Kind == KindPRs {
-		cached.Detail.Issue = issueMarkedReady(cached.Detail.Issue, ready)
-		a.detailCache[ready.Number] = cached
-	}
-	if a.kind != KindPRs {
-		return
-	}
-	// Reads started before this write must not restore the draft status.
-	a.reads.list.cancel()
-	a.loading = false
-	a.issues = readyPage(a.issues, ready, a.sort)
-	if a.activeIssue == ready.Number {
-		a.stopDetail()
-		a.detail.Issue = issueMarkedReady(a.detail.Issue, ready)
-	}
-	a.startFetch(false)
-	if a.activeIssue == ready.Number {
-		a.startDetailFetch(false)
-	}
-}
-
 func (a *App) commentDraft() string { return a.commentDrafts[a.activeIssue] }
 
 func (a *App) postingComment() bool {
@@ -1173,52 +967,6 @@ func (a *App) postingComment() bool {
 
 func (a *App) canAddComment() bool {
 	return a.activeIssue > 0 && !a.commentOp.loading && strings.TrimSpace(a.commentDraft()) != ""
-}
-
-func (a *App) startAddComment() {
-	if !a.canAddComment() {
-		return
-	}
-	repo, kind, number, body := a.repo, a.kind, a.activeIssue, a.commentDraft()
-	generation := a.commentOp.begin(number)
-	a.commentKind, a.commentBody = kind, body
-	a.spawn(func() {
-		comment, err := addComment(repo, number, body)
-		a.post(func() {
-			if repo != a.repo || !a.commentOp.finish(generation, number, err) {
-				return
-			}
-			a.applyComment(kind, number, body, comment)
-		})
-	})
-}
-
-func detailWithComment(detail IssueDetail, comment Comment) IssueDetail {
-	detail.Issue.Comments++
-	detail.Comments = mergeComments(detail.Comments, []Comment{comment})
-	return detail
-}
-
-func (a *App) applyComment(kind ItemKind, number int, body string, comment Comment) {
-	if a.commentDrafts[number] == body {
-		delete(a.commentDrafts, number)
-	}
-	// Reads that began before now may not include the comment yet.
-	comment.Posted = a.reads.detail.generation
-	if cached, ok := a.detailCache[number]; ok && cached.Detail.Issue.Kind == kind {
-		cached.Detail = detailWithComment(cached.Detail, comment)
-		a.detailCache[number] = cached
-	}
-	if a.kind != kind {
-		return
-	}
-	if i := slices.IndexFunc(a.issues, func(issue Issue) bool { return issue.Number == number }); i >= 0 {
-		a.issues = slices.Clone(a.issues)
-		a.issues[i].Comments++
-	}
-	if a.activeIssue == number {
-		a.detail = detailWithComment(a.detail, comment)
-	}
 }
 
 // ---- CI ----

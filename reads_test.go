@@ -135,11 +135,9 @@ func TestClosingAnIssueDropsAPendingReference(t *testing.T) {
 	a.lookUpReference(9)
 	a.bg.Wait()
 	late := q.take()
-	closed, storageError, err := closeItem(a.repo, a.detail.Issue)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.applyClosed(closed, storageError)
+	a.detailLoaded, a.detailBodyLoading = true, false
+	a.startClose()
+	runPosted(a, q)
 	for _, fn := range late {
 		fn()
 	}

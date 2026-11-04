@@ -407,24 +407,15 @@ func TestClosingAnIssueMovesItAndBlocksStaleReads(t *testing.T) {
 		"repos/vlang/v/issues/5": `{"number":5,"state":"closed","state_reason":"completed","updated_at":"2024-06-01T00:00:00Z"}`,
 	}}
 	f.install(t)
-	a, _ := testApp(t, KindIssues)
+	a, q := testApp(t, KindIssues)
 	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Bug"}, {Kind: KindIssues, Number: 6, State: "OPEN", Title: "Other"}}
 	a.openCount, a.closedCount, a.loadedState = 2, 0, "OPEN"
 	a.activeIssue = 5
 	a.detail = IssueDetail{Issue: a.issues[0]}
 	a.detailLoaded = true
 	staleRead := a.beginFetch(false)
-	issue := a.detail.Issue
-	generation := a.closeOp.begin(5)
-	closed, storageError, err := closeItem(a.repo, issue)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.postFn = func(func()) {}
-	if !a.closeOp.finish(generation, 5, nil) {
-		t.Fatal("result not accepted")
-	}
-	a.applyClosed(closed, storageError)
+	a.startClose()
+	runPosted(a, q)
 	if len(a.issues) != 1 || a.issues[0].Number != 6 || a.openCount != 1 || a.closedCount != 1 {
 		t.Errorf("list = %+v counts %d/%d", a.issues, a.openCount, a.closedCount)
 	}
