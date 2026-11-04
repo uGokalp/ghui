@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,10 +15,24 @@ import (
 
 var imageClient = &http.Client{Timeout: 20 * time.Second}
 
+// maxRefSegments bounds the tries at telling a ref with slashes from its path.
+const maxRefSegments = 4
+
 // loadImage fetches an image of a discussion, as GitHub's pages show them.
+// A file in a repository comes through gh, so that a private one shows.
 func loadImage(url string) (ui.ImageSource, error) {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return nil, fmt.Errorf("unsupported image address")
+	}
+	if file, ok := parseRepositoryFile(url); ok {
+		var err error
+		for n := 1; n < len(file.refAndPath) && n <= maxRefSegments; n++ {
+			var out string
+			if out, err = runGHRaw(context.Background(), file.contentsArgs(n)...); err == nil {
+				return ui.DecodeImage([]byte(out))
+			}
+		}
+		return nil, err
 	}
 	resp, err := imageClient.Get(url)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -222,4 +223,52 @@ func linkReferences(line string, repo Repository) string {
 	}
 	b.WriteString(line[last:])
 	return b.String()
+}
+
+// repositoryFile is a file a GitHub address points to in a repository, as
+// an image in a discussion often does: ref and path are joined, as a
+// branch's name may itself have slashes.
+type repositoryFile struct {
+	repo       Repository
+	refAndPath []string
+}
+
+// parseRepositoryFile reads github.com/o/r/blob/<ref>/<path>?raw=true,
+// github.com/o/r/raw/<ref>/<path> and raw.githubusercontent.com/o/r/<ref>/<path>.
+func parseRepositoryFile(address string) (repositoryFile, bool) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return repositoryFile{}, false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch strings.ToLower(u.Host) {
+	case "github.com", "www.github.com":
+		if len(parts) < 5 || parts[2] != "raw" && (parts[2] != "blob" || u.Query().Get("raw") != "true") {
+			return repositoryFile{}, false
+		}
+		parts = append(parts[:2:2], parts[3:]...)
+	case "raw.githubusercontent.com":
+		if len(parts) < 4 {
+			return repositoryFile{}, false
+		}
+	default:
+		return repositoryFile{}, false
+	}
+	repo, err := parseRepository(parts[0] + "/" + parts[1])
+	if err != nil || slices.ContainsFunc(parts[2:], func(p string) bool { return p == "" || p == "." || p == ".." }) {
+		return repositoryFile{}, false
+	}
+	return repositoryFile{repo, parts[2:]}, true
+}
+
+// contentsArgs asks gh for the file's bytes, taking its first refSegments
+// segments as the ref.
+func (f repositoryFile) contentsArgs(refSegments int) []string {
+	path := make([]string, 0, len(f.refAndPath)-refSegments)
+	for _, p := range f.refAndPath[refSegments:] {
+		path = append(path, url.PathEscape(p))
+	}
+	ref := strings.Join(f.refAndPath[:refSegments], "/")
+	return []string{"api", "-H", "Accept: application/vnd.github.raw",
+		"repos/" + f.repo.String() + "/contents/" + strings.Join(path, "/") + "?ref=" + url.QueryEscape(ref)}
 }

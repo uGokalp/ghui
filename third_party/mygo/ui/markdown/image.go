@@ -66,6 +66,32 @@ func (st *viewState) image(c *ui.Context, url string) ui.ImageSource {
 	return e.src
 }
 
+// imagesWidth is how wide a cell of images alone wants to be: the images
+// loaded as large as they are, side by side, and room for the
+// description of each still loading.
+func (st *viewState) imagesWidth(c *ui.Context, in []parser.Inline) float32 {
+	th := &st.th
+	var w float32
+	n := 0
+	for k := 0; k < len(in); k = in[k].Next {
+		if in[k].Kind != parser.Image {
+			continue
+		}
+		n++
+		switch s := st.image(c, in[k].Dest).(type) {
+		case *ui.Bitmap:
+			iw, _ := s.Size()
+			w += float32(iw)
+		case *ui.SVG:
+			sw, _ := s.Size()
+			w += sw
+		default:
+			w += th.em(8)
+		}
+	}
+	return w + float32(max(n-1, 0))*th.em(0.5)
+}
+
 // images builds a paragraph of images alone: each as large as it is, at
 // most as wide as the view, its description showing until it loads.
 func (st *viewState) images(c *ui.Context, i int) ui.Element {

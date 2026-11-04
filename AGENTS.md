@@ -41,7 +41,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   recent repositories, ChatGPT reviews): one `loadWorkspaceState`, a store
   function per part, and the `Workspace`'s background saves, whose failures
   show as its storage error.
-- `links.go`: GitHub URL parsing and Markdown reference linking.
+- `links.go`: GitHub URL parsing and Markdown reference linking. Images that
+  are files in a repository load through `gh` (`loadImage`), so a private
+  repository's show.
 - `chatgpt.go`: the ChatGPT review flow and Firefox history lookup.
 - `theme.go`: kero's look: the wash, the card, the palette (light and dark).
 - `chrome.go`: the window's shell, the card's toolbar, tabs, animations.
@@ -81,12 +83,13 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   run with `MYGO_AUTOMATION=<socket>` to drive the real window (input,
   capture) without Accessibility access. See its docs in MyGo.
 - `ghui_test.go`: unit and view tests with a fake `gh` (`fakeGH`).
-- `third_party/mygo`: MyGo v0.7.4 with two changes, used through `replace`
+- `third_party/mygo`: MyGo v0.7.4 with three changes, used through `replace`
   in `go.mod`: a patch's diff gutter is sized for the file's line numbers,
-  not the hunk's line count (`ui/editor/diffview.go`, `sideOptions`); and
+  not the hunk's line count (`ui/editor/diffview.go`, `sideOptions`);
   Godot's files highlight: GDScript, Godot shaders, and `.tscn`, `.tres`,
-  `.godot`, `.import` as INI (`ui/editor/languages.go`). Drop them once
-  upstream has them.
+  `.godot`, `.import` as INI (`ui/editor/languages.go`); and a Markdown
+  table cell of images alone shows them, its column as wide as they are
+  (`ui/markdown/table.go`, `imagesWidth`). Drop them once upstream has them.
 
 ## Rules
 

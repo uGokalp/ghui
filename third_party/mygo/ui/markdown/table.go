@@ -48,15 +48,21 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 			if row.Header {
 				s.weight = th.StrongWeight
 			}
-			p := st.para(cell, s)
-			if !p.measured {
-				p.width, p.measured = 0, true
-				for _, pc := range p.pieces {
-					pw, _ := c.MeasureText(0, pc.spans...)
-					p.width += pw
+			var w float32
+			if in := d.Inlines(cell); imagesOnly(in) {
+				w = st.imagesWidth(c, in)
+			} else {
+				p := st.para(cell, s)
+				if !p.measured {
+					p.width, p.measured = 0, true
+					for _, pc := range p.pieces {
+						pw, _ := c.MeasureText(0, pc.spans...)
+						p.width += pw
+					}
 				}
+				w = p.width
 			}
-			widths[k] = max(widths[k], min(p.width, maxW)+2*padX+1)
+			widths[k] = max(widths[k], min(w, maxW)+2*padX+1)
 			k++
 		}
 	}
@@ -106,7 +112,13 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 						case parser.AlignRight:
 							align = ui.End
 						}
-						box.Children(func() { st.paragraph(c, cell, s).TextAlign(align) })
+						box.Children(func() {
+							if imagesOnly(d.Inlines(cell)) {
+								st.images(c, cell)
+							} else {
+								st.paragraph(c, cell, s).TextAlign(align)
+							}
+						})
 						k++
 					}
 				})
