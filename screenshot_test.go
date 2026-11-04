@@ -39,11 +39,11 @@ func TestScreenshots(t *testing.T) {
 		tt.Frame()
 		savePNG(t, tt, kind.key()+"_list_scrolled.png")
 		a.listState().ScrollTo(0, ui.Start)
-		a.density = 1
+		a.ws.density = 1
 		tt.Frame()
 		tt.Frame()
 		savePNG(t, tt, kind.key()+"_list_compact.png")
-		a.density = 0
+		a.ws.density = 0
 		if err := tt.Click("Author"); err != nil {
 			t.Fatal(err)
 		}

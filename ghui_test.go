@@ -76,9 +76,10 @@ func (q *queue) take() []func() {
 // testApp waits for its background work when the test ends, before
 // fakeGH's cleanup restores gh, so no request outlives its test.
 func testApp(t testing.TB, kind ItemKind) (*App, *queue) {
-	a := newApp(Repository{Owner: "vlang", Name: "v"}, kind)
+	w := newWorkspace()
 	q := &queue{}
-	a.postFn = q.post
+	w.postFn = q.post
+	a := w.add(Repository{Owner: "vlang", Name: "v"}, kind)
 	t.Cleanup(a.bg.Wait)
 	return a, q
 }

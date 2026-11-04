@@ -120,13 +120,13 @@ func (a *App) repositoryItems() []paletteItem {
 		switch {
 		case r.lower() == a.repo.lower():
 			detail = "open now"
-		case a.ws != nil && a.ws.find(r) >= 0:
+		case a.ws.find(r) >= 0:
 			detail = "open in a tab"
 		}
 		items = append(items, paletteItem{group: group, icon: iconRepo, title: r.String(), detail: detail,
 			words: r.Owner + " " + r.Name, run: func() { a.switchRepository(r) }})
 	}
-	for _, r := range a.favorites() {
+	for _, r := range a.ws.favorites {
 		add(groupFavorite, r)
 	}
 	for _, r := range a.recentRepos {
@@ -151,7 +151,7 @@ func (a *App) paletteItems() []paletteItem {
 		items = append(items, paletteItem{group: groupTop, icon: iconRepo, title: "Open repository " + r.String(), run: func() { a.switchRepository(r) }})
 	}
 	for _, cmd := range commands {
-		if cmd.unlisted || cmd.id == "palette" || !cmd.enabled(a) {
+		if cmd.unlisted || !cmd.enabled(a) {
 			continue
 		}
 		items = append(items, paletteItem{group: groupCommand, icon: cmd.icon, title: cmd.titleFor(a), keys: a.keysLabel(cmd),
@@ -196,10 +196,10 @@ func (a *App) openNumber(n int) {
 // loaded items.
 func (a *App) paletteMatches() []paletteItem {
 	key := paletteKey{mode: a.pal.mode, query: a.pal.query, repo: a.repo, kind: a.kind, state: a.state,
-		activeIssue: a.activeIssue, diffLayout: a.diffLayout, diffVisible: a.diffVisible, diffVersion: a.diffVersion,
+		activeIssue: a.activeIssue, diffLayout: a.ws.diffLayout, diffVisible: a.diffVisible, diffVersion: a.diffVersion,
 		issues: sliceID(a.issues), issueCount: len(a.issues), recent: sliceID(a.recentRepos), recentCount: len(a.recentRepos),
 		account: sliceID(a.accountRepos), accountCount: len(a.accountRepos),
-		favorite: sliceID(a.favorites()), favoriteCount: len(a.favorites()), tabs: a.tabsKey()}
+		favorite: sliceID(a.ws.favorites), favoriteCount: len(a.ws.favorites), tabs: a.tabsKey()}
 	if a.pal.matches != nil && a.pal.matchesKey == key {
 		return a.pal.matches
 	}

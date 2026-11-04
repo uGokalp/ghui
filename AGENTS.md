@@ -10,7 +10,7 @@ All GitHub access goes through the `gh` CLI, never a token of its own.
 
 ```sh
 just run vlang/v      # run the app on its pull requests (--issues for issues)
-just test             # go vet + go test; views run headless with ui.Tester
+just test             # go vet, mygo vet, go test; views run headless with ui.Tester
 just shots            # PNGs of the list, detail and diff views with live data
 just check vlang/v    # fetch one page without a window
 just app              # Github.app and a .dmg in build/
@@ -83,6 +83,8 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   `ui.Handle`, `ui.ListState` and model data. See the
   `.agents/skills/mygo-maintenance` skill and the MyGo docs at
   `$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/docs/ui`.
+  The skill is MyGo's own, refreshed with `go tool mygo install-skills`;
+  change it upstream, not here.
 - Tests use a temporary database (`GHGUI_DB_PATH`, set in `TestMain`),
   never the user's. Tests never depend on the network or wall-clock time; fake `gh` with
   `fakeGH` and run background work through `testApp`'s queue.

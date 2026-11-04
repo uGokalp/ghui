@@ -504,7 +504,7 @@ func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
 			d.FitContent = true
 			d.Font = ui.Font{Family: codeFont, Size: 12}
 			d.Layout = editor.DiffUnified
-			if a.diffLayout == 1 {
+			if a.ws.diffLayout == 1 {
 				d.Layout = editor.DiffSplit
 			}
 			editor.DiffView(c.Key("diff"), d).FillWidth()

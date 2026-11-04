@@ -13,11 +13,17 @@ import (
 // those of the gh account, by when they were last pushed to.
 
 func loadRecentRepositories() ([]Repository, error) {
+	return loadRepositories(`SELECT name FROM recent_repositories ORDER BY opened DESC LIMIT 30`)
+}
+
+// loadRepositories reads the repositories that query names, skipping any
+// that no longer parse.
+func loadRepositories(query string) ([]Repository, error) {
 	db, err := database()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Query(context.Background(), `SELECT name FROM recent_repositories ORDER BY opened DESC LIMIT 30`)
+	rows, err := db.Query(context.Background(), query)
 	if err != nil {
 		return nil, err
 	}
@@ -105,13 +111,11 @@ func (a *App) rememberRepository(repo Repository) {
 // switchRepository opens another repository's pull requests in this tab,
 // or shows the tab that has it open. From a new tab's picker, it opens one.
 func (a *App) switchRepository(repo Repository) {
-	if w := a.ws; w != nil {
-		i := w.find(repo)
-		if (i >= 0 && w.tabs[i] != a) || (a.pal.newTab && a.pal.mode == paletteRepositories) {
-			a.pal.newTab = false
-			w.show(repo, KindPRs)
-			return
-		}
+	w := a.ws
+	if i := w.find(repo); (i >= 0 && w.tabs[i] != a) || (a.pal.newTab && a.pal.mode == paletteRepositories) {
+		a.pal.newTab = false
+		w.show(repo, KindPRs)
+		return
 	}
 	a.openDestination(GithubDestination{Repo: repo, Kind: KindPRs})
 }

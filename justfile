@@ -17,6 +17,7 @@ dev:
 # Vet and run the tests, which run the views without a window
 test:
     go vet ./...
+    go tool mygo vet .
     go test ./...
 
 # Render the list, detail and diff views with live data into build/shots

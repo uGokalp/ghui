@@ -45,9 +45,7 @@ func (a *App) view(c *ui.Context) {
 	row.Children(func() {
 		a.sidebar(c, pal)
 		ui.Column(c).Grow(1).MinWidth(0).Padding(cardGap, cardGap, cardGap, 0).DragWindow().Children(func() {
-			if a.ws != nil {
-				a.tabStrip(c, pal)
-			}
+			a.tabStrip(c, pal)
 			card := paned(ui.Column(c).Grow(1).MinHeight(0).Radius(cardRadius).Background(pal.card), pal).Clip()
 			card.Children(func() {
 				a.toolbar(c, pal)
@@ -72,7 +70,7 @@ func (a *App) view(c *ui.Context) {
 // typing tells whether a text field has the keys, which single-letter
 // shortcuts leave to it.
 func (a *App) typing(c *ui.Context) bool {
-	return a.pal.open || a.openPRVisible || (a.ws != nil && a.ws.settings.open) ||
+	return a.pal.open || a.openPRVisible || a.ws.settings.open ||
 		a.searchHandle.Focused(c) || a.diffFilterHandle.Focused(c) || a.commentHandle.Focused(c)
 }
 
@@ -225,7 +223,7 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 			a.detailTabs(c)
 		}
 		if a.activeIssue == 0 {
-			a.densityControl(c)
+			a.densityControl(c, "density")
 		}
 		if a.activeIssue > 0 {
 			ui.Row(c).Width(110).Shrink(0).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
@@ -264,7 +262,7 @@ func (a *App) diffControls(c *ui.Context) {
 	}
 	fold := iconButton(c, svg, tip)
 	fold.Disabled(!a.diffLoaded || len(a.diffFiles) == 0).OnClick(func() { a.setAllFolded(anyOpen) })
-	a.layoutControl(c)
+	a.layoutControl(c, "layout")
 }
 
 // stateTabs choose open or closed items, with their counts.
@@ -311,10 +309,8 @@ func (a *App) detailTabs(c *ui.Context) {
 	})
 }
 
-// densityControl switches the list's rows between comfortable and compact.
-func (a *App) densityControl(c *ui.Context) {
-	segmentedIcons(c, "density", &a.density, "Row density", []*ui.SVG{iconComfortable, iconCompact}, []string{"Comfortable rows", "Compact rows"})
-	a.compact = a.density == 1
+func (a *App) densityControl(c *ui.Context, group string) {
+	segmentedIcons(c, group, &a.ws.density, "Row density", []*ui.SVG{iconComfortable, iconCompact}, []string{"Comfortable rows", "Compact rows"})
 }
 
 func segmentedIcons(c *ui.Context, group string, selected *int, label string, icons []*ui.SVG, names []string) {
@@ -333,9 +329,8 @@ func segmentedIcons(c *ui.Context, group string, selected *int, label string, ic
 	})
 }
 
-// layoutControl switches the diff between unified and split.
-func (a *App) layoutControl(c *ui.Context) {
-	segmentedIcons(c, "layout", &a.diffLayout, "Diff layout", []*ui.SVG{iconUnified, iconSplit}, []string{"Unified", "Split"})
+func (a *App) layoutControl(c *ui.Context, group string) {
+	segmentedIcons(c, group, &a.ws.diffLayout, "Diff layout", []*ui.SVG{iconUnified, iconSplit}, []string{"Unified", "Split"})
 }
 
 func notice(c *ui.Context, message string) {

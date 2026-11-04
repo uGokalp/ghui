@@ -102,20 +102,14 @@ func (w *Workspace) record(b Binding) {
 		return
 	}
 	var taken []string
-	for _, other := range commands {
-		if other == cmd || !other.scope.overlaps(cmd.scope) || !slices.Contains(w.bindings(other), b) {
-			continue
-		}
+	for _, other := range w.conflicts(cmd, b) {
 		w.setKeys(other, slices.DeleteFunc(slices.Clone(w.bindings(other)), func(k Binding) bool { return k == b }))
 		taken = append(taken, "“"+other.title+"”")
 	}
 	keys := slices.Clone(w.bindings(cmd))
 	keys = slices.DeleteFunc(keys, func(k Binding) bool { return k == b })
 	if s.slot < len(keys) {
-		keys = slices.Insert(keys, s.slot, b)
-		if s.slot+1 < len(keys) {
-			keys = slices.Delete(keys, s.slot+1, s.slot+2)
-		}
+		keys[s.slot] = b
 	} else {
 		keys = append(keys, b)
 	}
@@ -152,19 +146,15 @@ func (w *Workspace) loadKeys(saved string) {
 	}
 }
 
-// syncPreferences carries the shown tab's density and diff layout to the
-// other tabs, and keeps them for the next launch.
-func (w *Workspace) syncPreferences(a *App) {
-	if a.density == w.density && a.diffLayout == w.diffLayout {
+// savePreferences keeps the general settings for the next launch, once
+// they change.
+func (w *Workspace) savePreferences() {
+	if w.saved == [2]int{w.density, w.diffLayout} {
 		return
 	}
-	w.density, w.diffLayout = a.density, a.diffLayout
-	for _, t := range w.tabs {
-		t.setDensity(w.density)
-		t.setDiffLayout(w.diffLayout)
-	}
+	w.saved = [2]int{w.density, w.diffLayout}
 	density, layout := strconv.Itoa(w.density), strconv.Itoa(w.diffLayout)
-	w.prefSaves.run(a, func() error {
+	w.prefSaves.run(w.current(), func() error {
 		if err := storeSetting("density", density); err != nil {
 			return err
 		}
@@ -205,13 +195,14 @@ func (w *Workspace) applySettings(saved map[string]string) {
 	if n, err := strconv.Atoi(saved["diff_layout"]); err == nil {
 		w.diffLayout = min(max(n, 0), 1)
 	}
+	w.saved = [2]int{w.density, w.diffLayout}
 }
 
 // ---- The view ----
 
 func (a *App) settingsView(c *ui.Context, pal *palette) {
 	w := a.ws
-	if w == nil || !w.settings.open {
+	if !w.settings.open {
 		return
 	}
 	s := &w.settings
@@ -376,7 +367,7 @@ func keysText(keys []Binding) string {
 
 func (a *App) keyChip(c *ui.Context, pal *palette, cmd *command, i int, b Binding) {
 	w := a.ws
-	conflict := len(a.conflicts(cmd, b)) > 0
+	conflict := len(w.conflicts(cmd, b)) > 0
 	chip := ui.ButtonBase(c.Key("key"+itoa(i))).Height(26).Padding(0, 9).Radius(6).Center().Shrink(0).
 		Label(b.Label() + " for " + cmd.title).Tooltip("Click to change, right-click for more")
 	chip.Border(1, either(conflict, pal.attention, pal.divider))
@@ -433,11 +424,10 @@ func (a *App) generalSettings(c *ui.Context, pal *palette) {
 	ui.Column(c).Padding(14, 24).Gap(0).Children(func() {
 		ui.Column(c).Radius(10).Border(1, pal.divider).Clip().Children(func() {
 			settingRow(c, pal, "Row density", "How much room each issue and pull request takes in lists"+a.hint("list.compact")+".", true, func() {
-				segmentedIcons(c, "set_density", &a.density, "Row density", []*ui.SVG{iconComfortable, iconCompact}, []string{"Comfortable rows", "Compact rows"})
-				a.compact = a.density == 1
+				a.densityControl(c, "set_density")
 			})
 			settingRow(c, pal, "Diff layout", "Show changes one over the other, or side by side"+a.hint("files.layout")+".", false, func() {
-				segmentedIcons(c, "set_layout", &a.diffLayout, "Diff layout", []*ui.SVG{iconUnified, iconSplit}, []string{"Unified", "Split"})
+				a.layoutControl(c, "set_layout")
 			})
 		})
 	})

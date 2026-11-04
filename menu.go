@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/egoist/mygo"
@@ -16,14 +17,6 @@ var menuLayout = []struct {
 	{"Go", []string{"back", "", "tab.next", "tab.previous", "", "github", "copyurl"}},
 }
 
-var menuTitles = map[string]string{
-	"tab.new": "New Tab…", "tab.reopen": "Reopen Closed Tab", "repository": "Switch Repository…", "goto": "Go to Number…",
-	"tab.close": "Close Tab", "prs": "Pull Requests", "issues": "Issues", "item.conversation": "Conversation",
-	"item.files": "Files Changed", "list.compact": "Toggle Compact Rows", "files.layout": "Toggle Split Diff",
-	"palette": "Command Palette…", "tab.next": "Show Next Tab", "tab.previous": "Show Previous Tab",
-	"github": "Open on GitHub", "copyurl": "Copy GitHub URL", "settings": "Settings…", "refresh": "Refresh", "back": "Back", "shortcuts": "Keyboard Shortcuts…",
-}
-
 // menu builds the menu bar of the workspace's commands. Each item takes
 // the first key of its command that a menu can, and keeps it as the user
 // changes the keys.
@@ -33,7 +26,7 @@ func (w *Workspace) menu() *mygo.Menu {
 		if id == "" {
 			return mygo.Separator()
 		}
-		it := &mygo.MenuItem{Label: menuTitles[id], Click: func(*mygo.MenuItem, *mygo.Window) { w.post(func() { w.choose(id) }) }}
+		it := &mygo.MenuItem{Label: commandByID(id).menuLabel(), Click: func(*mygo.MenuItem, *mygo.Window) { w.post(func() { w.choose(id) }) }}
 		items[id] = it
 		return it
 	}
@@ -67,17 +60,12 @@ func (w *Workspace) menu() *mygo.Menu {
 // one item only.
 func (w *Workspace) updateMenuKeys() {
 	clear(w.menuKeys)
-	ids := make([]string, 0, len(w.menuItems))
-	for id := range w.menuItems {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
+	for _, id := range slices.Sorted(maps.Keys(w.menuItems)) {
 		accelerator := ""
 		for _, b := range w.bindings(commandByID(id)) {
-			if acc := b.accelerator(); acc != "" && !w.menuKeys[b] {
-				accelerator = acc
-				w.menuKeys[b] = true
+			if _, taken := w.menuKeys[b]; !taken && b.accelerator() != "" {
+				accelerator = b.accelerator()
+				w.menuKeys[b] = id
 				break
 			}
 		}
@@ -98,23 +86,16 @@ func (w *Workspace) choose(id string) {
 	if a == nil || cmd == nil {
 		return
 	}
-	keys := w.bindings(cmd)
-	var menuKey *Binding
-	for i, b := range keys {
-		if b.accelerator() != "" && w.menuKeys[b] {
-			menuKey = &keys[i]
-			break
-		}
-	}
+	i := slices.IndexFunc(w.bindings(cmd), func(b Binding) bool { return w.menuKeys[b] == id })
 	switch {
 	case w.settings.recording != "":
-		if menuKey != nil {
-			w.record(*menuKey)
+		if i >= 0 {
+			w.record(w.bindings(cmd)[i])
 		}
 	case w.settings.open && id != "settings" && id != "shortcuts":
 	case cmd.enabled(a):
 		cmd.run(a)
-	case menuKey != nil:
-		a.runBinding(*menuKey)
+	case i >= 0:
+		a.runBinding(w.bindings(cmd)[i])
 	}
 }

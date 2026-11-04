@@ -40,15 +40,15 @@ func TestDefaultShortcutsDoNotConflict(t *testing.T) {
 			t.Errorf("command %q has no title or action", cmd.id)
 		}
 		for _, b := range cmd.keys {
-			for _, other := range a.conflicts(cmd, b) {
+			for _, other := range a.ws.conflicts(cmd, b) {
 				t.Errorf("%s is both %q and %q", b.Label(), cmd.id, other.id)
 			}
 		}
 	}
 	for _, m := range menuLayout {
 		for _, id := range m.ids {
-			if id != "" && (commandByID(id) == nil || menuTitles[id] == "") {
-				t.Errorf("menu item %q has no command or title", id)
+			if id != "" && commandByID(id) == nil {
+				t.Errorf("menu item %q has no command", id)
 			}
 		}
 	}
@@ -120,15 +120,15 @@ func TestConversationAndFilesKeys(t *testing.T) {
 	if !a.diffVisible {
 		t.Error("⌘E should switch to the files")
 	}
-	a.setDensity(0)
+	a.ws.density = 0
 	tt.Key(ui.Cmd, ui.KeyBracketLeft)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyBracketLeft)
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyD)
 	tt.Frame()
-	if a.activeIssue != 0 || a.density != 1 || !a.compact {
-		t.Errorf("back twice then ⌘⇧D: open %d density %d", a.activeIssue, a.density)
+	if a.activeIssue != 0 || !a.compact() {
+		t.Errorf("back twice then ⌘⇧D: open %d density %d", a.activeIssue, a.ws.density)
 	}
 }
 
@@ -200,10 +200,16 @@ func TestPreferencesFollowEveryTab(t *testing.T) {
 	v := w.show(Repository{"vlang", "v"}, KindPRs)
 	tt := ui.NewTester(w.view, 1200, 700)
 	tt.Frame()
-	v.setDensity(1)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyD)
 	tt.Frame()
 	other := w.show(Repository{"vlang", "ui"}, KindPRs)
-	if !other.compact || w.density != 1 {
-		t.Errorf("a new tab should take the density: %v %d", other.compact, w.density)
+	if !other.compact() {
+		t.Error("a new tab should take the density")
+	}
+	v.bg.Wait()
+	restored := newWorkspace()
+	restored.applySettings(loadSettings())
+	if restored.density != 1 {
+		t.Errorf("saved density = %d", restored.density)
 	}
 }

@@ -75,9 +75,6 @@ func (a *App) sidebar(c *ui.Context, pal *palette) {
 // favoritesSection lists the starred repositories; a click shows one in
 // its tab, opening a tab for it if none has it.
 func (a *App) favoritesSection(c *ui.Context, pal *palette) {
-	if a.ws == nil {
-		return
-	}
 	w := a.ws
 	ui.Text(c, "Favorites").FontSize(11.5).FontWeight(600).TextColor(pal.textFaint).Padding(16, 0, 4, rowInset)
 	if len(w.favorites) == 0 {
@@ -89,14 +86,7 @@ func (a *App) favoritesSection(c *ui.Context, pal *palette) {
 		row := ui.ButtonBase(c.Key("fav_"+r.lower())).Height(30).Padding(0, 8, 0, rowInset).Gap(8).Radius(8).AlignItems(ui.Center).
 			Justify(ui.Start).Label("Open " + r.String()).Tooltip(r.String())
 		row.Background(row.AnimateColor("bg", either(row.Hovered(), pal.rowHover, ui.Transparent), quick))
-		row.ContextMenu(func(m *ui.Menu) {
-			if m.Item("Remove from Favorites").Chosen() {
-				w.toggleFavorite(r)
-			}
-			if m.Item("Copy GitHub URL").Chosen() {
-				a.copyText("https://github.com/" + r.String())
-			}
-		})
+		row.ContextMenu(func(m *ui.Menu) { a.repositoryMenu(m, r) })
 		row.OnClick(func() { w.show(r, KindPRs) }).Children(func() {
 			ui.Icon(c, iconRepo).Size(13, 13).TextColor(pal.textFaint).Shrink(0)
 			ui.Row(c).Shrink(1).MinWidth(0).Grow(1).Children(func() {
@@ -112,7 +102,7 @@ func (a *App) favoritesSection(c *ui.Context, pal *palette) {
 
 // repositoryHeader names the repository; a click switches to another.
 func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
-	url := "https://github.com/" + a.repo.String()
+	url := a.repo.url()
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 		h := ui.ButtonBase(c.Key("repo")).Grow(1).MinWidth(0).Height(30).Padding(0, 8, 0, rowInset).Gap(4).Radius(8).AlignItems(ui.Center).
 			Justify(ui.Start).Label("Switch repository").Tooltip(a.repo.String() + " · Switch repository" + a.hint("repository"))
@@ -121,16 +111,11 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 			if m.Item("Switch Repository…").Chosen() {
 				a.openRepositoryPicker()
 			}
-			if a.ws != nil && m.Item("New Tab…").Chosen() {
+			if m.Item("New Tab…").Chosen() {
 				a.ws.newTab()
 			}
 			m.Separator()
-			if a.ws != nil && m.Item(either(a.isFavorite(a.repo), "Remove from Favorites", "Add to Favorites")).Chosen() {
-				a.ws.toggleFavorite(a.repo)
-			}
-			if m.Item("Copy GitHub URL").Chosen() {
-				a.copyText(url)
-			}
+			a.repositoryMenu(m, a.repo)
 			if m.Item("Open on GitHub").Chosen() {
 				openBrowser(url)
 			}
@@ -141,10 +126,7 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 			ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
 			ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
 		})
-		if a.ws == nil {
-			return
-		}
-		starred := a.isFavorite(a.repo)
+		starred := a.ws.isFavorite(a.repo)
 		star := iconButton(c, either(starred, iconStarFilled, iconStar), either(starred, "Remove from favorites", "Add to favorites")).Shrink(0)
 		if starred {
 			star.TextColor(pal.attention)
@@ -198,13 +180,11 @@ func (a *App) navigation(c *ui.Context, pal *palette) {
 // sidebarFooter shows the repository's GitHub Actions runs, and stops them.
 func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 	ui.Row(c).Height(40).Shrink(0).Padding(0, 12, 4, 12).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
-		iconButton(c, iconExternal, "Open "+a.repo.String()+" on GitHub").OnClick(func() { openBrowser("https://github.com/" + a.repo.String()) })
+		iconButton(c, iconExternal, "Open "+a.repo.String()+" on GitHub").OnClick(func() { openBrowser(a.repo.url()) })
 		iconButton(c, iconSearch, "Search commands, "+a.kind.Plural()+" and files"+a.hint("palette")).OnClick(a.togglePalette)
-		if a.ws != nil {
-			iconButton(c, iconSettings, "Settings"+a.hint("settings")).OnClick(func() { a.ws.openSettings(settingsGeneral) })
-		}
+		iconButton(c, iconSettings, "Settings"+a.hint("settings")).OnClick(func() { a.ws.openSettings(settingsGeneral) })
 		ui.Spacer(c)
-		actions := "https://github.com/" + a.repo.String() + "/actions"
+		actions := a.repo.url() + "/actions"
 		ci := ui.ButtonBase(c).Height(26).Padding(0, 2).Radius(6).AlignItems(ui.Center).Label("GitHub Actions").
 			Tooltip("GitHub Actions: " + a.ciCountsLabel() + "\nOpen the runs on GitHub")
 		ci.Background(ci.AnimateColor("bg", either(ci.Hovered(), pal.rowHover, ui.Transparent), quick))
@@ -224,4 +204,15 @@ func ciChip(c *ui.Context, pal *palette, dot ui.Color, n int, what string) {
 		ui.Box(c).Size(6, 6).Radius(3).Background(dot)
 		ui.Text(c, formatCount(n)).FontSize(12).FontWeight(500).TextColor(pal.textMuted).FontFeatures("tnum")
 	})
+}
+
+// repositoryMenu is what a repository's context menu offers wherever it is
+// named: starring it and copying its link.
+func (a *App) repositoryMenu(m *ui.Menu, r Repository) {
+	if m.Item(either(a.ws.isFavorite(r), "Remove from Favorites", "Add to Favorites")).Chosen() {
+		a.ws.toggleFavorite(r)
+	}
+	if m.Item("Copy GitHub URL").Chosen() {
+		a.copyText(r.url())
+	}
 }

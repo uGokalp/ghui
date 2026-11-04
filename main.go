@@ -38,9 +38,10 @@ func main() {
 		fmt.Println(usage)
 		return
 	}
+	tabs, active := loadOpenTabs()
 	if len(args) == 0 {
 		args = []string{defaultRepository}
-		if tabs, active := loadOpenTabs(); len(tabs) > 0 {
+		if len(tabs) > 0 {
 			t := tabs[min(active, len(tabs)-1)]
 			args[0] = t.repo.String()
 			if t.kind == KindIssues {
@@ -79,7 +80,7 @@ func main() {
 	if slices.Contains(args, "--check") {
 		os.Exit(check(dest))
 	}
-	run(dest, args[0])
+	run(dest, args[0], tabs, active)
 }
 
 // appArgs drops the arguments macOS adds to apps opened from Finder.
@@ -104,10 +105,9 @@ func check(dest GithubDestination) int {
 	return 0
 }
 
-func run(dest GithubDestination, startURL string) {
+func run(dest GithubDestination, startURL string, tabs []savedTab, active int) {
 	w := newWorkspace()
 	w.applySettings(loadSettings())
-	tabs, active := loadOpenTabs()
 	for _, t := range tabs {
 		w.add(t.repo, t.kind)
 	}
@@ -153,7 +153,7 @@ func run(dest GithubDestination, startURL string) {
 		}
 		a := w.show(dest.Repo, dest.Kind)
 		if dest.Number > 0 {
-			a.handleOpenURL(startURL)
+			w.openURL(startURL)
 		} else {
 			a.openDestination(dest)
 		}

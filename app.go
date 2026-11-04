@@ -123,9 +123,7 @@ type App struct {
 	err          string
 	storageError string
 	updated      string
-	compact      bool
 	lists        map[string]*ui.ListState
-	density      int
 	stateTab     int
 
 	activeIssue           int
@@ -148,7 +146,6 @@ type App struct {
 	diffLoaded        bool
 	diffFiles         []*diffFile
 	diffList          ui.ListState
-	diffLayout        int
 	diffFilter        string
 	diffFocus         string
 	diffViewed        map[string]bool
@@ -453,7 +450,7 @@ func (a *App) changeKind(kind ItemKind) {
 	a.generation++
 	a.closeIssue()
 	a.kind = kind
-	if a.ws != nil && a.ws.current() == a {
+	if a.ws.current() == a {
 		a.ws.save()
 	}
 	a.loadedState = ""
@@ -831,11 +828,7 @@ func (a *App) handleLink(target string) {
 		return
 	}
 	if dest, err := parseGithubDestination(target); err == nil {
-		if a.ws != nil {
-			a.ws.show(dest.Repo, dest.Kind).openDestination(dest)
-			return
-		}
-		a.openDestination(dest)
+		a.ws.show(dest.Repo, dest.Kind).openDestination(dest)
 		return
 	}
 	if err := openBrowser(target); err != nil {
@@ -848,19 +841,6 @@ func openBrowser(target string) error {
 		return nil
 	}
 	return mygo.Shell.OpenExternal(target)
-}
-
-func (a *App) handleOpenURL(target string) {
-	if a.ws != nil {
-		a.ws.openURL(target)
-		return
-	}
-	dest, err := parseGithubDestination(target)
-	if err != nil {
-		openBrowser(target)
-		return
-	}
-	a.openDestination(dest)
 }
 
 func (a *App) changeRepository(repo Repository) bool {
@@ -892,7 +872,7 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.updated, a.storageError = "", ""
 	a.ciCountsKnown = false
 	a.changeState("OPEN")
-	if a.win != nil && (a.ws == nil || a.ws.current() == a) {
+	if a.win != nil && a.ws.current() == a {
 		a.win.SetTitle("GitHub · " + repo.String())
 	}
 	clear(a.openCounts)
@@ -905,9 +885,7 @@ func (a *App) openDestination(dest GithubDestination) {
 	changed := a.changeRepository(dest.Repo)
 	if changed {
 		a.rememberRepository(dest.Repo)
-		if a.ws != nil {
-			a.ws.save()
-		}
+		a.ws.save()
 	}
 	oldKind := a.kind
 	a.changeKind(dest.Kind)

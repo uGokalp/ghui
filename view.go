@@ -215,7 +215,7 @@ func (a *App) issueRow(c *ui.Context, i Issue, now time.Time) {
 	pal := paletteFor(c)
 	selected := a.selected[i.Number]
 	pad := float32(11)
-	if a.compact {
+	if a.compact() {
 		pad = 8
 	}
 	row := ui.Row(c).Gap(10).Padding(pad, 16, pad, 16).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.divider).
@@ -245,7 +245,7 @@ func (a *App) issueRow(c *ui.Context, i Issue, now time.Time) {
 			}
 		}
 		ui.Icon(c, statusIcon(i)).TextColor(statusColor(i)).Size(16, 16).Margin(1, 0, 0, 0).Shrink(0).Tooltip(i.status())
-		if a.compact {
+		if a.compact() {
 			a.compactBody(c, i, now)
 		} else {
 			a.comfortableBody(c, i, now)

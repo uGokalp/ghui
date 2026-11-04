@@ -59,6 +59,8 @@ func (r Repository) String() string { return r.Owner + "/" + r.Name }
 
 func (r Repository) lower() string { return strings.ToLower(r.String()) }
 
+func (r Repository) url() string { return "https://github.com/" + r.String() }
+
 func parseRepository(value string) (Repository, error) {
 	parts := strings.Split(value, "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {

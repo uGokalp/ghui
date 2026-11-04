@@ -32,13 +32,17 @@ type Workspace struct {
 	keys          map[string][]Binding
 	keySaves      orderedSave
 	onKeysChanged func()
-	// menuKeys are the keys the menu bar has; the views leave them to it.
-	menuKeys  map[Binding]bool
+	// menuKeys are the keys the menu bar has, by the command it gives each
+	// to; the views leave them to it.
+	menuKeys  map[Binding]string
 	menuItems map[string]*mygo.MenuItem
 	menuBuilt bool
 	settings  settingsState
 
+	// density and diffLayout are the general settings, the same in every tab;
+	// saved is what was last kept of them.
 	density, diffLayout int
+	saved               [2]int
 	prefSaves           orderedSave
 
 	// favorites are the starred repositories, shared by every tab.
@@ -58,7 +62,7 @@ func newWorkspace() *Workspace {
 	return &Workspace{
 		wake:   make(chan struct{}, 1),
 		drafts: map[string]map[int]string{},
-		keys:   map[string][]Binding{}, menuKeys: map[Binding]bool{},
+		keys:   map[string][]Binding{}, menuKeys: map[Binding]string{},
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
 	}
 }
@@ -89,8 +93,6 @@ func (w *Workspace) add(repo Repository, kind ItemKind) *App {
 		a.recentRepos, a.accountRepos = cur.recentRepos, cur.accountRepos
 		a.accountReposAsked = cur.accountRepos != nil
 	}
-	a.setDensity(w.density)
-	a.setDiffLayout(w.diffLayout)
 	w.tabs = slices.Insert(w.tabs, min(w.active+1, len(w.tabs)), a)
 	return a
 }
@@ -143,8 +145,7 @@ func (w *Workspace) close(i int) {
 		}
 		return
 	}
-	w.tabs[i].retire()
-	w.closed = append(w.closed, savedTab{w.tabs[i].repo, w.tabs[i].kind})
+	w.retire(w.tabs[i])
 	w.tabs = slices.Delete(w.tabs, i, i+1)
 	if w.active > i || w.active == len(w.tabs) {
 		w.active--
@@ -158,16 +159,18 @@ func (w *Workspace) closeOthers(keep int) {
 	}
 	for i, a := range w.tabs {
 		if i != keep {
-			a.retire()
-			w.closed = append(w.closed, savedTab{a.repo, a.kind})
+			w.retire(a)
 		}
 	}
 	w.tabs = []*App{w.tabs[keep]}
-	w.active = 0
 	w.activate(0)
 }
 
-// reopen opens the tab closed last again.
+func (w *Workspace) retire(a *App) {
+	a.retire()
+	w.closed = append(w.closed, savedTab{a.repo, a.kind})
+}
+
 func (w *Workspace) reopen() {
 	if len(w.closed) == 0 {
 		return
@@ -186,7 +189,6 @@ func (w *Workspace) newTab() {
 	}
 }
 
-// openURL shows a GitHub URL in its repository's tab.
 func (w *Workspace) openURL(target string) {
 	dest, err := parseGithubDestination(target)
 	if err != nil {
@@ -212,7 +214,7 @@ func (w *Workspace) view(c *ui.Context) {
 	// Each tab's elements are its own, so one tab's fields and animations
 	// do not carry into another's.
 	ui.Column(c.Key(a.id)).Fill().AlignItems(ui.Stretch).Children(func() { a.view(c) })
-	w.syncPreferences(a)
+	w.savePreferences()
 }
 
 // pollCICounts reads the shown tab's CI counts every ciPollInterval while
@@ -232,7 +234,7 @@ func (w *Workspace) pollCICounts() {
 		a := <-result
 		a.pollCICountsOnce(a.repoSnapshot())
 	}
-	poll()
+	// The first read is activate's, as the first tab shows.
 	for {
 		select {
 		case <-ticker.C:
@@ -320,31 +322,9 @@ func storeFavorites(names []string) error {
 }
 
 func loadFavorites() []Repository {
-	db, err := database()
-	if err != nil {
-		return nil
-	}
-	rows, err := db.Query(context.Background(), `SELECT name FROM favorite_repositories ORDER BY position`)
-	if err != nil {
-		return nil
-	}
-	var repos []Repository
-	for _, v := range rows.Values {
-		if r, err := parseRepository(str(v[0])); err == nil {
-			repos = append(repos, r)
-		}
-	}
+	repos, _ := loadRepositories(`SELECT name FROM favorite_repositories ORDER BY position`)
 	return repos
 }
-
-func (a *App) favorites() []Repository {
-	if a.ws == nil {
-		return nil
-	}
-	return a.ws.favorites
-}
-
-func (a *App) isFavorite(repo Repository) bool { return a.ws != nil && a.ws.isFavorite(repo) }
 
 // tabStrip is the window's tabs, beside its controls, which drags the
 // window where no tab is.
@@ -376,16 +356,7 @@ func (a *App) tab(c *ui.Context, pal *palette, i int, t *App) {
 		b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(32).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
 			Label("Show " + t.repo.String()).Tooltip(t.repo.String())
 		b.ContextMenu(func(m *ui.Menu) {
-			label := "Add to Favorites"
-			if w.isFavorite(t.repo) {
-				label = "Remove from Favorites"
-			}
-			if m.Item(label).Chosen() {
-				w.toggleFavorite(t.repo)
-			}
-			if m.Item("Copy GitHub URL").Chosen() {
-				a.copyText("https://github.com/" + t.repo.String())
-			}
+			a.repositoryMenu(m, t.repo)
 			if len(w.tabs) > 1 {
 				m.Separator()
 				if m.Item("Close Tab").Chosen() {
@@ -429,7 +400,7 @@ func storeOpenTabs(tabs []savedTab, active int) error {
 		}
 		for i, t := range tabs {
 			if _, err := db.Execute(ctx, `INSERT INTO window_tabs (position, name, kind, active) VALUES (?, ?, ?, ?)`,
-				i, t.repo.String(), t.kind.key(), boolInt(i == active)); err != nil {
+				i, t.repo.String(), t.kind.key(), either(i == active, 1, 0)); err != nil {
 				return err
 			}
 		}
@@ -466,7 +437,6 @@ func loadOpenTabs() ([]savedTab, int) {
 	return tabs, active
 }
 
-// begin starts a tab's first reads, as it first shows.
 func (a *App) begin() {
 	if a.begun {
 		return
@@ -491,26 +461,12 @@ func (a *App) retire() {
 	}
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // tabsKey names the repositories open in tabs, for the palette's cache.
 func (a *App) tabsKey() string {
 	var b strings.Builder
-	for _, t := range a.tabs() {
+	for _, t := range a.ws.tabs {
 		b.WriteString(t.repo.lower())
 		b.WriteByte(' ')
 	}
 	return b.String()
-}
-
-func (a *App) tabs() []*App {
-	if a.ws == nil {
-		return []*App{a}
-	}
-	return a.ws.tabs
 }
