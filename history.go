@@ -137,8 +137,10 @@ type swipe struct {
 	last  time.Time
 	done  bool
 	// sideways is set once the gesture has gone a little way mostly
-	// sideways, vertical once it has not: a scroll never turns into a
-	// swipe, nor a swipe into a scroll.
+	// sideways while nothing is being typed, vertical once it has not: a
+	// scroll never turns into a swipe, nor a swipe into a scroll. A swipe
+	// keeps the rest of its gesture, as browsers do, so the page under it
+	// does not scroll up or down as the fingers drift.
 	sideways, vertical bool
 	phases             bool
 	// released is when the fingers left a swipe that went nowhere, and
@@ -172,11 +174,11 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 	s.last = ev.Time
 	// What follows the fingers' leaving glides on, and starts nothing.
 	if ev.Momentum || s.done {
-		return false
+		return s.sideways
 	}
 	if ev.Ended {
 		a.swipeEnd()
-		return false
+		return s.sideways
 	}
 	s.dx += ev.DX
 	s.dy += ev.DY
@@ -185,20 +187,20 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 		s.speed = 0.5*s.speed + 0.5*ev.DX/ms
 	}
 	if !s.sideways && !s.vertical && abs32(s.dx)+abs32(s.dy) > 8 {
-		s.sideways = abs32(s.dx) > 2*abs32(s.dy)
+		s.sideways = abs32(s.dx) > 2*abs32(s.dy) && !a.typingNow
 		s.vertical = !s.sideways
 	}
-	if !s.sideways || a.typingNow {
+	if !s.sideways {
 		return false
 	}
 	if s.phases || abs32(s.dx) < swipeDistance {
 		// The page and the arrow follow the fingers.
 		a.post(func() {})
-		return false
+		return true
 	}
 	s.done = true
 	a.swipeGo(s.dx < 0)
-	return false
+	return true
 }
 
 // swipeEnd goes back or forward as the fingers leave a swipe that came
