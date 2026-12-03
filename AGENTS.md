@@ -112,7 +112,7 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   run with `MYGO_AUTOMATION=<socket>` to drive the real window (input,
   capture) without Accessibility access. See its docs in MyGo.
 - `ghui_test.go`: unit and view tests with a fake `gh` (`fakeGH`).
-- `third_party/mygo`: MyGo v0.7.4 with four changes, used through `replace`
+- `third_party/mygo`: MyGo v0.11.1 with four changes, used through `replace`
   in `go.mod`: a patch's diff gutter is sized for the file's line numbers,
   not the hunk's line count (`ui/editor/diffview.go`, `sideOptions`);
   Godot's files highlight: GDScript, Godot shaders, and `.tscn`, `.tres`,
@@ -121,6 +121,8 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   (`ui/markdown/table.go`, `imagesWidth`); and a touchpad's scroll says when
   the fingers start and leave (`InputEvent.Began`, `Ended`, from AppKit's
   `phase`), so a swipe goes as they leave. Drop them once upstream has them.
+  Because MyGo is replaced with a directory, its SQLite builds from its Zig
+  sources: `just native` (a step of `just test` and `just run`) needs `zig`.
 
 ## Rules
 

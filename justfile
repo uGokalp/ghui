@@ -7,27 +7,31 @@ default:
     @just --list
 
 # Run the app, e.g. `just run vlang/v --prs` or `just run https://github.com/vlang/v/pull/42`
-run *args="vlang/v":
+run *args="vlang/v": native
     go run . "$@"
 
 # Live reload while developing
 dev:
     go tool mygo dev
 
+# Build MyGo's SQLite for go test and go run: the replaced MyGo builds it from its Zig sources
+native:
+    go tool mygo native build -target host ./third_party/mygo/plugins/sqlite/internal/sqlitecore
+
 # Vet and run the tests, which run the views without a window
-test:
+test: native
     go vet ./...
     go tool mygo vet .
     go test ./...
 
 # Render the list, detail and diff views with live data into build/shots
-shots:
+shots: native
     mkdir -p {{shots}}
     SNAP=$PWD/{{shots}} go test -run 'Screenshots|AnimFilm' -count=1 .
     @echo "Screenshots in {{shots}}"
 
 # Fetch one page of a repository without a window
-check repository=repo:
+check repository=repo: native
     go run . {{repository}} --check
 
 # Format the code
@@ -51,10 +55,10 @@ clean:
     rm -rf build
 
 # Run with every frame slower than 30 ms logged to build/frames.log, to catch a stall
-trace *args="vlang/v":
+trace *args="vlang/v": native
     mkdir -p build
     MYGO_FRAME_STATS=30 go run . "$@" 2>&1 | tee build/frames.log
 
 # Scroll a large pull request's diff headlessly and report the slowest frames
-perf number="31692":
+perf number="31692": native
     PERF={{number}} go test -run DiffScrollPerf -count=1 -v .
