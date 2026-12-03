@@ -248,36 +248,56 @@ func (w *Workspace) toggleFavorite(repo Repository) {
 }
 
 // tabStrip is the window's tabs, beside its controls, which drags the
-// window where no tab is.
+// window where no tab is. It paints over the card, so the tab shown joins
+// the card as a browser's does.
 func (a *App) tabStrip(c *ui.Context, pal *palette) {
 	w := a.ws
-	ui.Row(c).Height(headerH+cardGap).Shrink(0).Padding(0, 0, cardGap, 0).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
+	ui.Row(c).Height(headerH+cardGap).Shrink(0).Padding(0, 0, 0, cardRadius).AlignItems(ui.End).ZIndex(1).DragWindow().Children(func() {
+		lit := false
 		for i, t := range w.tabs {
-			a.tab(c, pal, i, t)
+			lit = a.tab(c, pal, i, t, lit)
 		}
-		iconButton(c, iconPlus, "New tab"+a.hint("tab.new")).Shrink(0).OnClick(w.newTab)
+		ui.Row(c).Height(tabH).Padding(0, 0, 0, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			iconButton(c, iconPlus, "New tab"+a.hint("tab.new")).Shrink(0).OnClick(w.newTab)
+		})
 	})
 }
 
-func (a *App) tab(c *ui.Context, pal *palette, i int, t *App) {
+const (
+	tabH = 38
+	// tabFlare is the radius of the curve each foot of the tab shown
+	// sweeps out into the card, and of its top corners.
+	tabFlare = 8
+)
+
+// tab is one tab of the strip, lit when shown or hovered; it reports
+// whether it is lit, for the separator before the next to hide by it.
+func (a *App) tab(c *ui.Context, pal *palette, i int, t *App, afterLit bool) bool {
 	w := a.ws
 	on := t == a
-	row := ui.Row(c.Key(t.id)).Height(32).Width(220).Shrink(1).MinWidth(96).Gap(2).Padding(0, 4, 0, 0).AlignItems(ui.Center).Radius(8)
-	// The tab shown is lit as the sidebar's chosen row, on the same wash.
-	// Every tab has room for its edge, so switching moves nothing.
-	row.Border(1, ui.Transparent)
+	row := ui.Row(c.Key(t.id)).Height(tabH).Width(240).Shrink(1).MinWidth(112).Gap(2).Padding(0, tabFlare+4, 0, tabFlare).AlignItems(ui.Center)
 	hovered := row.Hovered()
-	bg := ui.Transparent
-	switch {
-	case on:
-		bg = pal.rowSelected
-		chosen(row, pal)
-	case hovered:
-		bg = pal.rowHover
-	}
-	row.Background(row.AnimateColor("bg", bg, quick))
+	lit := on || hovered
+	hover := row.AnimateTo("hover", either(hovered && !on, float32(1), 0), quick)
+	separator := either(i == 0 || lit || afterLit, float32(0), 1)
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		if separator > 0 {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-18)/2, W: 1, H: 18}, pal.textFaint.Alpha(0.35), 0)
+		}
+		if hover > 0 {
+			p.Fill(ui.Rect{X: r.X + tabFlare - 2, Y: r.Y + 3, W: r.W - 2*tabFlare + 4, H: r.H - 8}, ui.Transparent.Mix(pal.rowHover, hover), 8)
+		}
+		if on {
+			p.FillPath(tabShape(r, true), pal.card)
+			if pal.dark {
+				p.StrokePath(tabShape(r, false), 1, pal.text.Alpha(0.1))
+			} else {
+				p.StrokePath(tabShape(r, false), 0.5, ui.RGBA(0, 0, 0, 0.106))
+			}
+		}
+	})
 	row.Children(func() {
-		b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(32).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
+		b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(tabH).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
 			Label("Show " + t.repo.String()).Tooltip(t.repo.String())
 		b.ContextMenu(func(m *ui.Menu) {
 			a.repositoryMenu(m, t.repo)
@@ -303,13 +323,34 @@ func (a *App) tab(c *ui.Context, pal *palette, i int, t *App) {
 				name.TextColor(either(on, pal.text, pal.textMuted))
 			})
 		})
-		closeTab := ui.ButtonBase(c).Size(20, 20).Radius(5).Center().Shrink(0).Label("Close tab").Tooltip("Close tab" + a.hint("tab.close"))
+		closeTab := ui.ButtonBase(c).Size(20, 20).Radius(10).Center().Shrink(0).Label("Close tab").Tooltip("Close tab" + a.hint("tab.close"))
 		closeTab.Background(closeTab.AnimateColor("bg", either(closeTab.Hovered(), pal.rowHover, ui.Transparent), quick))
 		closeTab.TextColor(pal.textMuted).OnClick(func() { w.close(i) }).Children(func() { ui.Icon(c, iconX).Size(12, 12) })
-		if len(w.tabs) == 1 || (!on && !hovered) {
+		if len(w.tabs) == 1 || !lit {
 			closeTab.Invisible()
 		}
 	})
+	return lit
+}
+
+// tabShape is the outline of the tab shown in r: rounded on top, its feet
+// curving out to r's bottom corners. Filled, it closes two pixels below r to
+// cover the card's edge and its inner shadow; as an edge, it stays open there.
+func tabShape(r ui.Rect, filled bool) *ui.Path {
+	f := float32(tabFlare)
+	x0, x1, y0, yb := r.X, r.X+r.W, r.Y, r.Y+r.H
+	p := (&ui.Path{}).MoveTo(x0, yb).
+		QuadTo(x0+f, yb, x0+f, yb-f).
+		LineTo(x0+f, y0+f).
+		QuadTo(x0+f, y0, x0+2*f, y0).
+		LineTo(x1-2*f, y0).
+		QuadTo(x1-f, y0, x1-f, y0+f).
+		LineTo(x1-f, yb-f).
+		QuadTo(x1-f, yb, x1, yb)
+	if filled {
+		p.LineTo(x1, yb+2).LineTo(x0, yb+2).Close()
+	}
+	return p
 }
 
 func (a *App) begin() {
