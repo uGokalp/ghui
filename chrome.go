@@ -84,14 +84,14 @@ func (a *App) view(c *ui.Context) {
 		})
 	})
 	a.openPRDialog(c)
-	a.paletteView(c)
+	a.paletteView(c, pal)
 	a.settingsView(c, pal)
 }
 
 // typing tells whether a text field has the keys, which single-letter
 // shortcuts leave to it.
 func (a *App) typing(c *ui.Context) bool {
-	return a.pal.Open || a.openPRVisible || a.ws.settings.open ||
+	return a.pal.open || a.openPRVisible || a.ws.settings.open ||
 		a.searchHandle.Focused(c) || a.diffFilterHandle.Focused(c) || a.commentHandle.Focused(c) || a.lineDraftHandle.Focused(c)
 }
 
