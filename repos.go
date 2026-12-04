@@ -74,7 +74,6 @@ func (a *App) switchRepository(repo Repository) {
 }
 
 func (a *App) openRepositoryPicker() {
-	a.pal.open, a.pal.mode, a.pal.newTab, a.pal.matches = true, paletteRepositories, false, nil
-	a.pal.query, a.pal.index, a.pal.reveal = "", 0, true
+	a.pal.Open, a.pal.mode, a.pal.newTab, a.pal.items = true, paletteRepositories, false, nil
 	a.ws.loadAccountRepositories()
 }

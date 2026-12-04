@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -35,7 +36,7 @@ func (w *Workspace) openSettings(section settingsSection) {
 	}
 	s.open, s.section, s.recording, s.notice = true, section, "", ""
 	if a := w.current(); a != nil {
-		a.pal.open, a.openPRVisible = false, false
+		a.pal.Open, a.openPRVisible = false, false
 	}
 }
 
@@ -391,4 +392,61 @@ func (a *App) guideAgentControl(c *ui.Context) {
 	tabs(c, "guide_agent", &chosen, "Guide agent", widths, names, func(i int) { a.ws.guideAgent = ids[i] }, func(i int, on bool) {
 		tabLabel(c, names[i], on)
 	})
+}
+
+// fuzzy scores how well query's letters appear in s in order, more for
+// runs and starts of words; -1 when they do not.
+func fuzzy(query, s string) int {
+	if query == "" {
+		return 0
+	}
+	q := []rune(strings.ToLower(query))
+	r := []rune(strings.ToLower(s))
+	score, qi, run := 0, 0, 0
+	for i := 0; i < len(r) && qi < len(q); i++ {
+		for qi < len(q) && q[qi] == ' ' {
+			qi++
+		}
+		if qi == len(q) {
+			break
+		}
+		if r[i] == q[qi] {
+			bonus := 1
+			if i == 0 || !unicode.IsLetter(r[i-1]) && !unicode.IsDigit(r[i-1]) {
+				bonus += 6
+			}
+			run++
+			score += bonus + run*2
+			qi++
+		} else {
+			run = 0
+		}
+	}
+	if qi < len(q) {
+		return -1
+	}
+	return score*10 - len(r)
+}
+
+// keywords scores how well query finds words: each of its terms the start
+// of one.
+func keywords(query, words string) int {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 {
+		return -1
+	}
+	score := 0
+	for _, t := range terms {
+		best := -1
+		for _, w := range strings.Fields(strings.ToLower(words)) {
+			if strings.HasPrefix(w, t) {
+				best = max(best, fuzzy(t, w))
+			}
+		}
+		if best < 0 {
+			return -1
+		}
+		score += best
+	}
+	return score
 }
