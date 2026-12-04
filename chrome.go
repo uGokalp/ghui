@@ -84,7 +84,7 @@ func (a *App) view(c *ui.Context) {
 		})
 	})
 	a.openPRDialog(c)
-	a.paletteView(c, pal)
+	a.paletteView(c)
 	a.settingsView(c, pal)
 }
 
