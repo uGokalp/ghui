@@ -73,38 +73,9 @@ func (a *App) sidebar(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).MinHeight(0).Padding(0, 10).Gap(3).DragWindow().Children(func() {
 			a.repositoryHeader(c, pal)
 			a.navigation(c, pal)
-			a.favoritesSection(c, pal)
 		})
 		a.sidebarFooter(c, pal)
 	})
-}
-
-// favoritesSection lists the starred repositories; a click shows one in
-// its tab, opening a tab for it if none has it.
-func (a *App) favoritesSection(c *ui.Context, pal *palette) {
-	w := a.ws
-	ui.Text(c, "Favorites").FontSize(11.5).FontWeight(600).TextColor(pal.textFaint).Padding(16, 0, 4, rowInset)
-	if len(w.favorites) == 0 {
-		ui.Text(c, "Star a repository to keep it here.").FontSize(12).TextColor(pal.textFaint).Padding(2, 0, 0, rowInset)
-		return
-	}
-	for _, r := range w.favorites {
-		here := r.lower() == a.repo.lower()
-		row := ui.ButtonBase(c.Key("fav_"+r.lower())).Height(30).Padding(0, 8, 0, rowInset).Gap(8).Radius(8).AlignItems(ui.Center).
-			Justify(ui.Start).Label("Open " + r.String()).Tooltip(r.String())
-		row.Background(row.AnimateColor("bg", either(row.Hovered(), pal.rowHover, ui.Transparent), quick))
-		row.ContextMenu(func(m *ui.Menu) { a.repositoryMenu(m, r) })
-		row.OnClick(func() { w.show(r, KindPRs) }).Children(func() {
-			ui.Icon(c, iconRepo).Size(13, 13).TextColor(pal.textFaint).Shrink(0)
-			ui.Row(c).Shrink(1).MinWidth(0).Grow(1).Children(func() {
-				ui.Text(c, r.Owner+"/").FontSize(13).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
-				ui.Text(c, r.Name).FontSize(13).FontWeight(either(here, 600, 500)).TextColor(either(here, pal.text, pal.textMuted)).SingleLine().Shrink(0)
-			})
-			if w.find(r) >= 0 && !here {
-				ui.Box(c).Size(5, 5).Radius(2.5).Background(pal.textFaint).Shrink(0).Tooltip("Open in a tab")
-			}
-		})
-	}
 }
 
 // repositoryHeader names the repository; a click switches to another.
@@ -142,58 +113,122 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 	})
 }
 
-// navRow is a row of the sidebar's navigation, lit while chosen.
-func navRow(c *ui.Context, pal *palette, key, label, tip string, svg *ui.SVG, selected bool, count string, onClick func()) {
-	row := ui.ButtonBase(c.Key(key)).Justify(ui.Start).Height(34).Padding(0, 10, 0, rowInset).Gap(10).Radius(8).AlignItems(ui.Center).
-		Label(label).Tooltip(tip)
-	// Every row has room for the chosen row's edge, so choosing one
-	// moves nothing.
-	row.Border(1, ui.Transparent)
-	bg := ui.Transparent
-	switch {
-	case selected:
-		bg = pal.rowSelected
-		chosen(row, pal)
-	case row.Hovered():
-		bg = pal.rowHover
+// sidebarTheme draws MyGo's sidebar in kero's colors: rows on the wash,
+// gray icons, and the chosen row lit in gray while it has the focus.
+func sidebarTheme(c *ui.Context, pal *palette) *ui.Theme {
+	t := *c.Theme()
+	t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Transparent, pal.rowHover, pal.rowSelected
+	t.Text, t.TextMuted = pal.text, pal.textFaint
+	t.Accent, t.InactiveAccent, t.AccentText = pal.textMuted, pal.textMuted, onChosen(pal)
+	return &t
+}
+
+// onChosen colors text on the item chosen while the sidebar has the focus.
+func onChosen(pal *palette) ui.Color {
+	return either(pal.dark, pal.card, ui.Hex("#ffffff"))
+}
+
+// navigation is the sidebar's list: the inbox, the tab's lists and the
+// favorites. A click on an item, or the keys choosing it, does what the
+// item does; a click on the item shown goes back to its list.
+func (a *App) navigation(c *ui.Context, pal *palette) {
+	shown := "inbox"
+	if !a.inboxShown {
+		shown = a.kind.key()
 	}
-	row.Background(row.AnimateColor("bg", bg, quick))
-	row.OnClick(onClick)
-	row.Children(func() {
-		ui.Icon(c, svg).Size(15, 15).TextColor(either(selected, pal.text, pal.textMuted)).Shrink(0)
-		name := ui.Text(c, label).FontSize(13.5).TextColor(pal.text).SingleLine().Grow(1).MinWidth(0)
-		if selected {
-			name.FontWeight(600)
-		}
-		if count != "" {
-			ui.Text(c, count).FontSize(12.5).TextColor(pal.textFaint).FontFeatures("tnum")
-		}
+	if shown != a.navShown {
+		a.navChoice, a.navShown = shown, shown
+	}
+	ui.Themed(c, sidebarTheme(c, pal)).Background(ui.Transparent).Grow(1).MinHeight(0).Children(func() {
+		ui.Sidebar(c, &a.navChoice, func() {
+			inbox := ""
+			if a.ws.inbox.loaded {
+				if n := a.ws.inboxCount(inboxReviews); n > 0 {
+					inbox = strconv.Itoa(n)
+				}
+			}
+			a.navItem(c, pal, "inbox", iconInbox, "Inbox", inbox).
+				Tooltip("Reviews, assignments and mentions across your repositories" + a.hint("inbox"))
+			for _, kind := range []ItemKind{KindPRs, KindIssues} {
+				count := ""
+				if n, ok := a.openCounts[kind]; ok {
+					count = formatCount(n)
+				}
+				label := either(kind == KindPRs, "Pull requests", "Issues")
+				a.navItem(c, pal, kind.key(), either(kind == KindPRs, iconPROpen, iconIssueOpen), label, count).Tooltip(label + a.hint(kind.key()))
+			}
+			ui.SidebarSection(c, "Favorites", nil, func() {
+				if len(a.ws.favorites) == 0 {
+					ui.Text(c, "Star a repository to keep it here.").FontSize(12).TextColor(pal.textFaint).Padding(2, 0, 0, rowInset)
+				}
+				for _, r := range a.ws.favorites {
+					a.favoriteItem(c, pal, r)
+				}
+			}).Margin(13, 0, 0, 0)
+		}).Bind(&a.navHandle).Grow(1).MinHeight(0).Padding(0).Gap(3).Background(ui.Transparent).OnChange(func() {
+			if a.navChoice != a.navShown {
+				id := a.navChoice
+				a.navChoice = a.navShown
+				a.chooseNav(id)
+			}
+		})
 	})
 }
 
-func (a *App) navigation(c *ui.Context, pal *palette) {
-	count := ""
-	if a.ws.inbox.loaded {
-		if n := a.ws.inboxCount(inboxReviews); n > 0 {
-			count = strconv.Itoa(n)
-		}
+func (a *App) navItem(c *ui.Context, pal *palette, id string, icon *ui.SVG, label, count string) ui.Element {
+	item := ui.SidebarItem(c, id, icon, label).Height(34).Padding(0, 10, 0, rowInset).Gap(10).Radius(8).Border(1, ui.Transparent).FontSize(13.5)
+	lit := false
+	if id == a.navChoice {
+		item.FontWeight(600)
+		chosen(item, pal)
+		lit = a.navHandle.Focused(c)
 	}
-	navRow(c, pal, "inbox", "Inbox", "Reviews, assignments and mentions across your repositories"+a.hint("inbox"), iconInbox,
-		a.inboxShown, count, a.showInbox)
-	for _, item := range []struct {
-		kind  ItemKind
-		icon  *ui.SVG
-		label string
-		key   string
-	}{{KindPRs, iconPROpen, "Pull requests", "prs"}, {KindIssues, iconIssueOpen, "Issues", "issues"}} {
-		kind := item.kind
-		count := ""
-		if n, ok := a.openCounts[kind]; ok {
-			count = formatCount(n)
+	item.OnClick(func() {
+		a.chooseNav(id)
+		// The click has acted, so the Sidebar's notice of it does not.
+		a.navChoice = a.navShown
+	})
+	if count != "" {
+		item.Children(func() {
+			ui.Text(c, count).FontSize(12.5).FontWeight(400).TextColor(either(lit, onChosen(pal).Alpha(0.75), pal.textFaint)).FontFeatures("tnum")
+		})
+	}
+	return item
+}
+
+// favoriteItem is a starred repository; choosing it shows it in its tab,
+// opening a tab for it if none has it.
+func (a *App) favoriteItem(c *ui.Context, pal *palette, r Repository) {
+	w := a.ws
+	here := r.lower() == a.repo.lower()
+	id := "fav:" + r.lower()
+	item := a.navItem(c, pal, id, iconRepo, r.String(), "").Height(30).Gap(8).
+		Label("Open " + r.String()).Tooltip(r.String()).FontSize(13).FontWeight(either(here, 600, 500))
+	if !(a.navChoice == id && a.navHandle.Focused(c)) {
+		item.TextColor(either(here, pal.text, pal.textMuted))
+	}
+	item.ContextMenu(func(m *ui.Menu) { a.repositoryMenu(m, r) })
+	if w.find(r) >= 0 && !here {
+		item.Children(func() {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(pal.textFaint).Shrink(0).Tooltip("Open in a tab")
+		})
+	}
+}
+
+func (a *App) chooseNav(id string) {
+	switch id {
+	case "inbox":
+		a.showInbox()
+	case KindPRs.key():
+		a.selectKind(KindPRs)
+	case KindIssues.key():
+		a.selectKind(KindIssues)
+	default:
+		for _, r := range a.ws.favorites {
+			if "fav:"+r.lower() == id {
+				a.ws.show(r, KindPRs)
+			}
 		}
-		// Choosing the kind already shown goes back to its list.
-		navRow(c, pal, kind.key(), item.label, item.label+a.hint(item.key), item.icon, a.kind == kind && !a.inboxShown, count,
-			func() { a.selectKind(kind) })
 	}
 }
 

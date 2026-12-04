@@ -138,6 +138,10 @@ type App struct {
 	lineCommentOp   writeOp
 	// inboxShown shows the account's inbox in place of the tab's list.
 	inboxShown bool
+	// navChoice is the sidebar's item chosen; navShown is the item the tab
+	// shows, which navChoice follows as it changes.
+	navChoice, navShown string
+	navHandle           ui.Handle
 	// guideShown shows the pull request's guide in place of its files, at
 	// its stop guideStop; guideFiles are the hunks' files it shows.
 	guideShown bool
