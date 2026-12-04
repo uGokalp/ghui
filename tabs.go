@@ -29,6 +29,9 @@ type Workspace struct {
 	tabSaves orderedSave
 	// closed are the tabs closed, last last, for reopening.
 	closed []savedTab
+	// tabFocus gives the focus to the tab shown, as each tab builds its own
+	// strip and the strip left had it.
+	tabFocus bool
 
 	keys      keymap
 	keySaves  orderedSave
@@ -256,14 +259,22 @@ func (w *Workspace) toggleFavorite(repo Repository) {
 
 // tabStrip is the window's tabs, beside its controls, which drags the
 // window where no tab is. It paints over the card, so the tab shown joins
-// the card as a browser's does.
+// the card as a browser's does. It is a tab list: the arrows, Home and End
+// choose among the tabs while one has the focus.
 func (a *App) tabStrip(c *ui.Context, pal *palette) {
 	w := a.ws
 	ui.Row(c).Height(headerH+cardGap).Shrink(0).Padding(0, 0, 0, cardRadius).AlignItems(ui.End).ZIndex(1).DragWindow().Children(func() {
-		lit := false
-		for i, t := range w.tabs {
-			lit = a.tab(c, pal, i, t, lit)
-		}
+		tabs := ui.TabsBase(c, &w.active, len(w.tabs))
+		focused := tabs.List.FocusWithin()
+		tabs.List.Shrink(1).MinWidth(0).Label("Repositories").OnChange(func() {
+			w.tabFocus = focused
+			w.activate(w.active)
+		}).Children(func() {
+			lit := false
+			for i, t := range w.tabs {
+				lit = a.tab(c, pal, tabs, i, t, lit)
+			}
+		})
 		ui.Row(c).Height(tabH).Padding(0, 0, 0, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
 			iconButton(c, iconPlus, "New tab"+a.hint("tab.new")).Shrink(0).OnClick(w.newTab)
 		})
@@ -279,20 +290,27 @@ const (
 
 // tab is one tab of the strip, lit when shown or hovered; it reports
 // whether it is lit, for the separator before the next to hide by it.
-func (a *App) tab(c *ui.Context, pal *palette, i int, t *App, afterLit bool) bool {
+func (a *App) tab(c *ui.Context, pal *palette, tabs ui.TabsParts, i int, t *App, afterLit bool) bool {
 	w := a.ws
 	on := t == a
-	row := ui.Row(c.Key(t.id)).Height(tabH).Width(240).Shrink(1).MinWidth(112).Gap(2).Padding(0, tabFlare+4, 0, tabFlare).AlignItems(ui.Center)
+	c.Key(t.id)
+	row := tabs.Tab(i).Height(tabH).Width(240).Shrink(1).MinWidth(112).Gap(2).Padding(0, tabFlare+4, 0, tabFlare).AlignItems(ui.Center).
+		FocusRing(false).KeepFocus().Label(t.repo.String()).Tooltip(t.repo.String())
+	if on && w.tabFocus {
+		row.Focus()
+		w.tabFocus = false
+	}
 	hovered := row.Hovered()
 	lit := on || hovered
 	hover := row.AnimateTo("hover", either(hovered && !on, float32(1), 0), quick)
 	separator := either(i == 0 || lit || afterLit, float32(0), 1)
+	focused := row.FocusVisible()
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
 		if separator > 0 {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-18)/2, W: 1, H: 18}, pal.textFaint.Alpha(0.35), 0)
 		}
 		if hover > 0 {
-			p.Fill(ui.Rect{X: r.X + tabFlare - 2, Y: r.Y + 3, W: r.W - 2*tabFlare + 4, H: r.H - 8}, ui.Transparent.Mix(pal.rowHover, hover), 8)
+			p.Fill(tabInside(r), ui.Transparent.Mix(pal.rowHover, hover), 8)
 		}
 		if on {
 			p.FillPath(tabShape(r, true), pal.card)
@@ -303,22 +321,25 @@ func (a *App) tab(c *ui.Context, pal *palette, i int, t *App, afterLit bool) boo
 			}
 		}
 	})
-	row.Children(func() {
-		b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(tabH).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
-			Label("Show " + t.repo.String()).Tooltip(t.repo.String())
-		b.ContextMenu(func(m *ui.Menu) {
-			a.repositoryMenu(m, t.repo)
-			if len(w.tabs) > 1 {
-				m.Separator()
-				if m.Item("Close Tab").Chosen() {
-					w.close(i)
-				}
-				if m.Item("Close Other Tabs").Chosen() {
-					w.closeOthers(i)
-				}
+	row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if focused {
+			p.FocusRing(tabInside(r), [4]float32{8, 8, 8, 8})
+		}
+	})
+	row.ContextMenu(func(m *ui.Menu) {
+		a.repositoryMenu(m, t.repo)
+		if len(w.tabs) > 1 {
+			m.Separator()
+			if m.Item("Close Tab").Chosen() {
+				w.close(i)
 			}
-		})
-		b.OnClick(func() { w.activate(i) }).Children(func() {
+			if m.Item("Close Other Tabs").Chosen() {
+				w.closeOthers(i)
+			}
+		}
+	})
+	row.Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Height(tabH).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 			icon, color := iconRepo, pal.textFaint
 			if w.isFavorite(t.repo) {
 				icon, color = iconStarFilled, pal.attention
@@ -338,6 +359,11 @@ func (a *App) tab(c *ui.Context, pal *palette, i int, t *App, afterLit bool) boo
 		}
 	})
 	return lit
+}
+
+// tabInside is where a tab's hover and focus show: the tab less its feet.
+func tabInside(r ui.Rect) ui.Rect {
+	return ui.Rect{X: r.X + tabFlare - 2, Y: r.Y + 3, W: r.W - 2*tabFlare + 4, H: r.H - 8}
 }
 
 // tabShape is the outline of the tab shown in r: rounded on top, its feet

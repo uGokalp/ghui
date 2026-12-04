@@ -907,7 +907,7 @@ func TestWorkspaceTabs(t *testing.T) {
 		t.Errorf("both tabs should show: %q", tt.Texts())
 	}
 
-	if err := tt.Click("Show vlang/v"); err != nil {
+	if err := tt.Click("vlang/v"); err != nil {
 		t.Fatal(err)
 	}
 	if w.current() != v || v.searchInput != "kept" {
@@ -971,6 +971,102 @@ func TestWorkspaceTabs(t *testing.T) {
 		t.Errorf("close others left %d tabs", len(w.tabs))
 	}
 	tt.Frame()
+}
+
+func TestTabStripIsATabList(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
+	f.install(t)
+	w, _ := testWorkspace(t)
+	v := w.show(Repository{"vlang", "v"}, KindPRs)
+	mygo := w.show(Repository{"egoist", "mygo"}, KindPRs)
+	cli := w.show(Repository{"cli", "cli"}, KindIssues)
+	w.activate(w.find(v.repo))
+	tt := ui.NewTester(w.view, 1400, 800)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleTabList, "Repositories"); !ok {
+		t.Error("the tabs should be a tab list")
+	}
+	selected := func() []string {
+		var on []string
+		for _, r := range []Repository{v.repo, mygo.repo, cli.repo} {
+			info, ok := tt.AccessByRole(ui.RoleTab, r.String())
+			if !ok {
+				t.Fatalf("%v should be a tab: %v", r, tt.AccessAll())
+			}
+			if info.Selected {
+				on = append(on, r.String())
+			}
+		}
+		return on
+	}
+	if got := selected(); !slices.Equal(got, []string{"vlang/v"}) {
+		t.Errorf("selected tabs %v", got)
+	}
+
+	for range 40 {
+		if tt.Focused("vlang/v") {
+			break
+		}
+		tt.Key(0, ui.KeyTab)
+	}
+	if !tt.Focused("vlang/v") {
+		t.Fatal("Tab should reach the tab shown")
+	}
+	tt.Key(0, ui.KeyRight)
+	if w.current() != mygo || !tt.Focused("egoist/mygo") {
+		t.Errorf("Right should show and focus the next tab: %v", w.current().repo)
+	}
+	if got := selected(); !slices.Equal(got, []string{"egoist/mygo"}) {
+		t.Errorf("selected tabs %v", got)
+	}
+	tt.Key(0, ui.KeyEnd)
+	if w.current() != cli || !tt.Focused("cli/cli") {
+		t.Errorf("End should show and focus the last tab: %v", w.current().repo)
+	}
+	tt.Key(0, ui.KeyHome)
+	if w.current() != v || !tt.Focused("vlang/v") {
+		t.Errorf("Home should show and focus the first tab: %v", w.current().repo)
+	}
+	tt.Key(0, ui.KeyLeft)
+	if w.current() != cli {
+		t.Errorf("Left should wrap to the last tab: %v", w.current().repo)
+	}
+	if state := savedState(t, w); state.active != w.find(cli.repo) {
+		t.Errorf("a tab chosen by keys should be saved as shown: %d", state.active)
+	}
+	w.step(1)
+	tt.Frame()
+	if w.current() != v || tt.Focused("vlang/v") {
+		t.Error("a tab left by the keys should not take the focus when shown otherwise")
+	}
+
+	if err := tt.Click("egoist/mygo"); err != nil {
+		t.Fatal(err)
+	}
+	if w.current() != mygo {
+		t.Errorf("a click should show its tab: %v", w.current().repo)
+	}
+	if err := tt.Click("egoist/mygo"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyDown)
+	if w.current() != mygo {
+		t.Errorf("a click should leave the arrows to the list, not the tabs: %v", w.current().repo)
+	}
+	if err := tt.Click("Close tab"); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.tabs) != 2 || w.find(mygo.repo) >= 0 {
+		t.Errorf("the close button should close its tab, not choose it: %v", w.tabs)
+	}
+	if err := tt.RightClick("vlang/v"); err != nil {
+		t.Fatal(err)
+	}
+	if menu := tt.Menu(); !slices.Contains(menu, "Close Other Tabs") {
+		t.Errorf("a tab's menu = %q", menu)
+	}
+	tt.CloseMenu()
 }
 
 func TestClosedTabKeepsDraftsAndStartsNoReads(t *testing.T) {
