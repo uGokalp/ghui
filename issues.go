@@ -417,13 +417,16 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 	}
 	// Keep creation-order cursors for Load more, but include recently active
 	// closed PRs that may have been created long before the loaded pages.
-	// They load alongside the first batch, which waits for them before it shows.
+	// They load alongside the batches, and the last waits for them, so they
+	// join the list once, as it completes.
 	var recent []Issue
 	var recentErr error
 	var recentRead sync.WaitGroup
 	defer recentRead.Wait()
+	recentArrived := make(chan struct{})
 	if r.Kind == KindPRs && r.State == "CLOSED" && !r.Append {
 		recentRead.Go(func() {
+			defer close(recentArrived)
 			out, err := runGH(r.read.ctx, recentClosedPRArgs(r)...)
 			if err == nil {
 				var page IssuePage
@@ -432,6 +435,8 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 			}
 			recentErr = err
 		})
+	} else {
+		close(recentArrived)
 	}
 	show := func(loaded IssuePage, latest []Issue, done bool) bool {
 		// Earlier batches are stored already; the last one stores every row,
@@ -449,14 +454,22 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 		if cancelled(r.read.ctx) {
 			return false
 		}
-		recentRead.Wait()
-		if recentErr != nil {
-			return false
+		if done {
+			recentRead.Wait()
+		}
+		var arrived []Issue
+		select {
+		case <-recentArrived:
+			if recentErr != nil {
+				return false
+			}
+			arrived = recent
+		default:
 		}
 		canonical := numbersOf(stored.Issues)
 		shown := stored
-		shown.Issues = mergeRecentPRs(stored.Issues, recent)
-		shown.Supplemental = filterIssues(recent, func(i Issue) bool { return !canonical[i.Number] })
+		shown.Issues = mergeRecentPRs(stored.Issues, arrived)
+		shown.Supplemental = filterIssues(arrived, func(i Issue) bool { return !canonical[i.Number] })
 		emit(FetchResult{Request: r, Page: shown, Done: done, Stored: storageError == "" && !noCache(), StorageError: storageError})
 		return true
 	}

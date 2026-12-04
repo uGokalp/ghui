@@ -1167,20 +1167,25 @@ func TestSearchFieldFocusKeepsLayout(t *testing.T) {
 	}
 }
 
-// gatedGH answers list reads by their page size once the test opens its gate.
-func gatedGH(t *testing.T, pages map[int]string) map[int]chan struct{} {
-	gates := map[int]chan struct{}{}
-	for limit := range pages {
-		gates[limit] = make(chan struct{})
+// gatedGH answers a gh call with the page of the first reply whose key
+// its arguments contain, once the test opens that reply's gate.
+type gatedReply struct {
+	key, page string
+	gate      chan struct{}
+}
+
+func gatedGH(t *testing.T, replies ...*gatedReply) {
+	for _, r := range replies {
+		r.gate = make(chan struct{})
 	}
 	previous := runGHCommand
 	runGHCommand = func(ctx context.Context, _ string, args []string, _ map[string]string) (string, error) {
 		joined := strings.Join(args, " ")
-		for limit, page := range pages {
-			if strings.Contains(joined, "first="+strconv.Itoa(limit)) {
+		for _, r := range replies {
+			if strings.Contains(joined, r.key) {
 				select {
-				case <-gates[limit]:
-					return page, nil
+				case <-r.gate:
+					return r.page, nil
 				case <-ctx.Done():
 					return "", errCancelled
 				}
@@ -1189,7 +1194,10 @@ func gatedGH(t *testing.T, pages map[int]string) map[int]chan struct{} {
 		return "", errors.New("unexpected gh call: " + joined)
 	}
 	t.Cleanup(func() { runGHCommand = previous })
-	return gates
+}
+
+func batchReply(limit int, page string) *gatedReply {
+	return &gatedReply{key: "first=" + strconv.Itoa(limit), page: page}
 }
 
 func fetchListResults(r FetchRequest) <-chan FetchResult {
@@ -1204,13 +1212,14 @@ func fetchListResults(r FetchRequest) <-chan FetchResult {
 func TestFetchListShowsFirstBatchWhileThePageLoads(t *testing.T) {
 	whole := strings.Replace(pagePRs, `"hasNextPage":true`, `"hasNextPage":false`, 1)
 	first := whole[:strings.Index(whole, ",\n{\"__typename\":\"PullRequest\",\"number\":6")] + "\n]}}}}"
-	gates := gatedGH(t, map[int]string{firstIssueBatch: first, pageSize: whole})
+	batch, page := batchReply(firstIssueBatch, first), batchReply(pageSize, whole)
+	gatedGH(t, batch, page)
 	results := fetchListResults(FetchRequest{Kind: KindPRs, Repo: Repository{"vlang", "v"}, State: "OPEN"})
-	close(gates[firstIssueBatch])
+	close(batch.gate)
 	if r := <-results; r.Done || r.Err != "" || len(r.Page.Issues) != 1 {
 		t.Fatalf("first batch = %+v", r)
 	}
-	close(gates[pageSize])
+	close(page.gate)
 	if r := <-results; !r.Done || r.Err != "" || len(r.Page.Issues) != 2 {
 		t.Fatalf("page = %+v", r)
 	}
@@ -1221,13 +1230,34 @@ func TestFetchListShowsFirstBatchWhileThePageLoads(t *testing.T) {
 
 func TestFetchListDropsFirstBatchWhenThePageComesFirst(t *testing.T) {
 	whole := strings.Replace(pagePRs, `"hasNextPage":true`, `"hasNextPage":false`, 1)
-	gates := gatedGH(t, map[int]string{firstIssueBatch: whole, pageSize: whole})
+	page := batchReply(pageSize, whole)
+	gatedGH(t, batchReply(firstIssueBatch, whole), page)
 	results := fetchListResults(FetchRequest{Kind: KindPRs, Repo: Repository{"vlang", "v"}, State: "OPEN"})
-	close(gates[pageSize])
+	close(page.gate)
 	if r := <-results; !r.Done || r.Err != "" || len(r.Page.Issues) != 2 {
 		t.Fatalf("page = %+v", r)
 	}
 	if r, more := <-results; more {
 		t.Fatalf("first batch shown after the page: %+v", r)
+	}
+}
+
+func TestFetchListShowsClosedPRsBeforeRecentlyActiveOnes(t *testing.T) {
+	whole := strings.Replace(pagePRs, `"hasNextPage":true`, `"hasNextPage":false`, 1)
+	first := whole[:strings.Index(whole, ",\n{\"__typename\":\"PullRequest\",\"number\":6")] + "\n]}}}}"
+	active := strings.Replace(strings.Replace(first, `"number":7`, `"number":3`, 1), "pull/7", "pull/3", 1)
+	recent := &gatedReply{key: "UPDATED_AT", page: active}
+	batch, page := batchReply(firstIssueBatch, first), batchReply(pageSize, whole)
+	gatedGH(t, recent, batch, page)
+	results := fetchListResults(FetchRequest{Kind: KindPRs, Repo: Repository{"vlang", "v"}, State: "CLOSED"})
+	close(batch.gate)
+	if r := <-results; r.Done || r.Err != "" || len(r.Page.Issues) != 1 || len(r.Page.Supplemental) != 0 {
+		t.Fatalf("first batch = %+v", r)
+	}
+	close(page.gate)
+	close(recent.gate)
+	r := <-results
+	if !r.Done || r.Err != "" || len(r.Page.Issues) != 3 || len(r.Page.Supplemental) != 1 || r.Page.Supplemental[0].Number != 3 {
+		t.Fatalf("page = %+v", r)
 	}
 }
