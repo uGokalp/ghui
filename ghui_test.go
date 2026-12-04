@@ -624,6 +624,45 @@ func TestSidebarSwitchesKind(t *testing.T) {
 	}
 }
 
+func TestSidebarKeysAndTree(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{}}
+	f.install(t)
+	a, _ := testApp(t, KindIssues)
+	a.loadedState = "OPEN"
+	tt := ui.NewTester(a.view, 1200, 800)
+	if err := tt.Click("Issues"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Focused("Issues") {
+		t.Fatal("a click did not focus the sidebar")
+	}
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if a.kind != KindPRs || a.inboxShown {
+		t.Fatalf("Up chose kind %v, inbox %v", a.kind, a.inboxShown)
+	}
+	tt.Key(0, ui.KeyHome)
+	tt.Frame()
+	if !a.inboxShown {
+		t.Fatal("Home did not show the inbox")
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if a.inboxShown || a.kind != KindIssues {
+		t.Fatalf("End chose kind %v, inbox %v", a.kind, a.inboxShown)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTree, ""); !ok {
+		t.Fatal("the sidebar is not a tree")
+	}
+	issues, ok := tt.AccessByRole(ui.RoleTreeItem, "Issues")
+	if !ok || !issues.Selected || issues.Level != 1 {
+		t.Errorf("Issues: %+v", issues)
+	}
+	if fav, ok := tt.AccessByRole(ui.RoleTreeItem, "Favorites"); !ok || fav.Level != 1 {
+		t.Errorf("Favorites: %+v", fav)
+	}
+}
+
 func TestStateSwitchKeepsListAndCounts(t *testing.T) {
 	f := &fakeGH{responses: map[string]string{}}
 	f.install(t)
