@@ -433,6 +433,61 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 			recentErr = err
 		})
 	}
+	show := func(loaded IssuePage, latest []Issue, done bool) bool {
+		// Earlier batches are stored already; the last one stores every row,
+		// as hiding rows missing from the refresh needs the whole range.
+		toStore := loaded
+		if !done && !noCache() {
+			toStore.Issues = latest
+		}
+		storageError := ""
+		stored, err := storeIssuePage(r, toStore, done)
+		if err != nil {
+			storageError = err.Error()
+			stored = loaded
+		}
+		if cancelled(r.read.ctx) {
+			return false
+		}
+		recentRead.Wait()
+		if recentErr != nil {
+			return false
+		}
+		canonical := numbersOf(stored.Issues)
+		shown := stored
+		shown.Issues = mergeRecentPRs(stored.Issues, recent)
+		shown.Supplemental = filterIssues(recent, func(i Issue) bool { return !canonical[i.Number] })
+		emit(FetchResult{Request: r, Page: shown, Done: done, Stored: storageError == "" && !noCache(), StorageError: storageError})
+		return true
+	}
+
+	// A short first batch loads beside the whole page and shows if it comes
+	// first, so the page costs one round trip rather than two in turn.
+	var showing sync.Mutex
+	pageArrived := false
+	var preview sync.WaitGroup
+	defer preview.Wait()
+	previewCtx, stopPreview := context.WithCancel(contextOf(r.read.ctx))
+	defer stopPreview()
+	preview.Go(func() {
+		batch := r
+		batch.Limit, batch.read.ctx = firstIssueBatch, previewCtx
+		page, err := fetchIssues(batch)
+		if err != nil {
+			return
+		}
+		showing.Lock()
+		defer showing.Unlock()
+		if !pageArrived && !cancelled(previewCtx) {
+			show(page, page.Issues, false)
+		}
+	})
+	settle := func() {
+		showing.Lock()
+		pageArrived = true
+		stopPreview()
+	}
+
 	cursor := r.Cursor
 	var loaded IssuePage
 	remaining := pageSize
@@ -440,21 +495,21 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 		if cancelled(r.read.ctx) {
 			return
 		}
-		limit := pageSize
-		if len(loaded.Issues) == 0 {
-			limit = firstIssueBatch
-		} else if remaining > 0 {
-			limit = remaining
-		}
 		batch := r
-		batch.Cursor, batch.Limit = cursor, limit
+		batch.Cursor, batch.Limit = cursor, remaining
+		if remaining <= 0 {
+			batch.Limit = pageSize
+		}
 		started := time.Now()
 		page, err := fetchIssues(batch)
+		settle()
 		if err != nil {
+			showing.Unlock()
 			fail(err)
 			return
 		}
 		if cancelled(r.read.ctx) {
+			showing.Unlock()
 			return
 		}
 		profile("issues ("+strconv.Itoa(len(page.Issues))+")", started)
@@ -470,34 +525,24 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 		}
 		refreshed := refreshThrough.Number == 0 || compareOldest(last, refreshThrough) <= 0
 		done := (remaining <= 0 && refreshed) || !page.HasNext || len(page.Issues) == 0 || page.Cursor == cursor
-		// Earlier batches are stored already; the last one stores every row,
-		// as hiding rows missing from the refresh needs the whole range.
-		toStore := loaded
-		if !done && !noCache() {
-			toStore.Issues = page.Issues
-		}
-		storageError := ""
-		stored, err := storeIssuePage(r, toStore, done)
-		if err != nil {
-			storageError = err.Error()
-			stored = loaded
-		}
-		if cancelled(r.read.ctx) {
+		ok := show(loaded, page.Issues, done)
+		showing.Unlock()
+		if !ok {
+			if recentErr != nil {
+				fail(recentErr)
+			}
 			return
 		}
-		recentRead.Wait()
-		if recentErr != nil {
-			fail(recentErr)
-			return
-		}
-		canonical := numbersOf(stored.Issues)
-		shown := stored
-		shown.Issues = mergeRecentPRs(stored.Issues, recent)
-		shown.Supplemental = filterIssues(recent, func(i Issue) bool { return !canonical[i.Number] })
-		emit(FetchResult{Request: r, Page: shown, Done: done, Stored: storageError == "" && !noCache(), StorageError: storageError})
 		if done {
 			return
 		}
 		cursor = page.Cursor
 	}
+}
+
+func contextOf(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1163,5 +1164,70 @@ func TestSearchFieldFocusKeepsLayout(t *testing.T) {
 	after, _ := tt.Find("Clear filters")
 	if before != after {
 		t.Errorf("focusing moved Clear filters from %v to %v", before, after)
+	}
+}
+
+// gatedGH answers list reads by their page size once the test opens its gate.
+func gatedGH(t *testing.T, pages map[int]string) map[int]chan struct{} {
+	gates := map[int]chan struct{}{}
+	for limit := range pages {
+		gates[limit] = make(chan struct{})
+	}
+	previous := runGHCommand
+	runGHCommand = func(ctx context.Context, _ string, args []string, _ map[string]string) (string, error) {
+		joined := strings.Join(args, " ")
+		for limit, page := range pages {
+			if strings.Contains(joined, "first="+strconv.Itoa(limit)) {
+				select {
+				case <-gates[limit]:
+					return page, nil
+				case <-ctx.Done():
+					return "", errCancelled
+				}
+			}
+		}
+		return "", errors.New("unexpected gh call: " + joined)
+	}
+	t.Cleanup(func() { runGHCommand = previous })
+	return gates
+}
+
+func fetchListResults(r FetchRequest) <-chan FetchResult {
+	results := make(chan FetchResult, 4)
+	go func() {
+		fetchList(r, func(result FetchResult) { results <- result })
+		close(results)
+	}()
+	return results
+}
+
+func TestFetchListShowsFirstBatchWhileThePageLoads(t *testing.T) {
+	whole := strings.Replace(pagePRs, `"hasNextPage":true`, `"hasNextPage":false`, 1)
+	first := whole[:strings.Index(whole, ",\n{\"__typename\":\"PullRequest\",\"number\":6")] + "\n]}}}}"
+	gates := gatedGH(t, map[int]string{firstIssueBatch: first, pageSize: whole})
+	results := fetchListResults(FetchRequest{Kind: KindPRs, Repo: Repository{"vlang", "v"}, State: "OPEN"})
+	close(gates[firstIssueBatch])
+	if r := <-results; r.Done || r.Err != "" || len(r.Page.Issues) != 1 {
+		t.Fatalf("first batch = %+v", r)
+	}
+	close(gates[pageSize])
+	if r := <-results; !r.Done || r.Err != "" || len(r.Page.Issues) != 2 {
+		t.Fatalf("page = %+v", r)
+	}
+	if r, more := <-results; more {
+		t.Fatalf("extra result %+v", r)
+	}
+}
+
+func TestFetchListDropsFirstBatchWhenThePageComesFirst(t *testing.T) {
+	whole := strings.Replace(pagePRs, `"hasNextPage":true`, `"hasNextPage":false`, 1)
+	gates := gatedGH(t, map[int]string{firstIssueBatch: whole, pageSize: whole})
+	results := fetchListResults(FetchRequest{Kind: KindPRs, Repo: Repository{"vlang", "v"}, State: "OPEN"})
+	close(gates[pageSize])
+	if r := <-results; !r.Done || r.Err != "" || len(r.Page.Issues) != 2 {
+		t.Fatalf("page = %+v", r)
+	}
+	if r, more := <-results; more {
+		t.Fatalf("first batch shown after the page: %+v", r)
 	}
 }
