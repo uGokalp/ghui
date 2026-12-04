@@ -65,15 +65,15 @@ func TestListKeyboardNavigation(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyJ)
 	tt.Frame()
-	if !a.keyRowShown || a.keyRow != 5 {
-		t.Fatalf("j should land on the first row: %d %v", a.keyRow, a.keyRowShown)
+	if a.keyRow() != 5 {
+		t.Fatalf("j should land on the first row: %d %v", a.keyRow(), a.keyRowIndex())
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
 	tt.Key(0, ui.KeyX)
 	tt.Frame()
-	if a.keyRow != 6 || !a.selected[6] {
-		t.Errorf("↓ then x should select #6: row %d selected %v", a.keyRow, a.selected)
+	if a.keyRow() != 6 || !a.selected[6] {
+		t.Errorf("↓ then x should select #6: row %d selected %v", a.keyRow(), a.selected)
 	}
 	tt.Key(0, ui.KeyK)
 	tt.Frame()
@@ -84,16 +84,78 @@ func TestListKeyboardNavigation(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.activeIssue != 0 || a.keyRow != 5 {
-		t.Errorf("Esc should go back to the list on #5: open %d row %d", a.activeIssue, a.keyRow)
+	if a.activeIssue != 0 || a.keyRow() != 5 {
+		t.Errorf("Esc should go back to the list on #5: open %d row %d", a.activeIssue, a.keyRow())
 	}
 
 	a.searchHandle.Focus()
 	tt.Frame()
 	tt.Key(0, ui.KeyJ)
 	tt.Frame()
-	if a.keyRow != 5 {
+	if a.keyRow() != 5 {
 		t.Error("j typed in the filter should not move the row")
+	}
+}
+
+func TestListRowsChooseByIssue(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}
+	f.install(t)
+	a, _ := testApp(t, KindIssues)
+	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Bug"}, {Kind: KindIssues, Number: 6, State: "OPEN", Title: "Other"},
+		{Kind: KindIssues, Number: 7, State: "OPEN", Title: "Third"}}
+	a.loadedState = "OPEN"
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	if a.keyRowIndex() != -1 {
+		t.Fatalf("no row should be chosen before a key or a click: %d", a.keyRowIndex())
+	}
+	if err := tt.ClickWith(0, "Select #6"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.selected[6] || a.activeIssue != 0 {
+		t.Fatalf("the checkbox should select #6 without opening it: selected %v open %d", a.selected, a.activeIssue)
+	}
+	r, ok := tt.Find("Issue #6: Other. Open description and comments.")
+	if !ok {
+		t.Fatal("no row for #6")
+	}
+	tt.ClickAt(r.X+r.W-8, r.Y+r.H/2)
+	tt.Frame()
+	if a.activeIssue != 6 || a.keyRow() != 6 {
+		t.Fatalf("a click should open #6 and put the keys on it: open %d row %d", a.activeIssue, a.keyRow())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.keyRow() != 7 {
+		t.Fatalf("↓ after a click should move one row, to #7: row %d", a.keyRow())
+	}
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.activeIssue != 6 {
+		t.Fatalf("↑ then Enter should open #6: open %d", a.activeIssue)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	a.issues = append([]Issue{{Kind: KindIssues, Number: 9, State: "OPEN", Title: "Newest"}}, a.issues...)
+	tt.Frame()
+	if a.keyRow() != 6 || a.keyRowIndex() != 2 {
+		t.Errorf("the keys should stay on #6 as a row comes above it: row %d at %d", a.keyRow(), a.keyRowIndex())
+	}
+	tt.Key(0, ui.KeyK)
+	tt.Frame()
+	if a.keyRow() != 5 || !a.selected[6] || a.selected[5] {
+		t.Errorf("k should move the keys to #5 and leave the checked rows: row %d selected %v", a.keyRow(), a.selected)
+	}
+	a.issues = []Issue{a.issues[0], a.issues[2], a.issues[3]}
+	tt.Frame()
+	if a.keyRowIndex() != -1 {
+		t.Errorf("the keys should leave a row whose issue is gone: %d", a.keyRowIndex())
 	}
 }
 

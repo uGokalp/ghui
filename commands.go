@@ -205,10 +205,10 @@ var commands = func() []*command {
 			keys: []Binding{key(0, ui.KeyK), key(0, ui.KeyUp)}, when: hasVisible, run: func(a *App) { a.moveCursor(-1) }},
 		{id: "list.open", group: groupLists, title: "Open item", words: "enter show", scope: scopeList, icon: iconChevron,
 			keys: []Binding{key(0, ui.KeyEnter), key(0, ui.KeyO)}, when: func(a *App) bool { return a.keyRowIndex() >= 0 },
-			run: func(a *App) { a.openIssue(a.keyRow) }},
+			run: (*App).openKeyRow},
 		{id: "list.select", group: groupLists, title: "Select item", words: "check toggle", scope: scopeList, icon: iconCheck,
 			keys: []Binding{key(0, ui.KeyX)}, when: func(a *App) bool { return a.keyRowIndex() >= 0 },
-			run: func(a *App) { a.toggleSelected(a.keyRow) }},
+			run: func(a *App) { a.toggleSelected(a.keyRow()) }},
 		{id: "list.state", group: groupLists, title: "Switch open / closed", words: "state toggle", scope: scopeList, icon: iconFilter,
 			keys:  []Binding{key(cmdShift, ui.KeyO)},
 			label: func(a *App) string { return "Show " + strings.ToLower(a.otherState()) + " " + a.kind.Plural() },
@@ -337,29 +337,46 @@ func (a *App) commandWords(cmd *command) string {
 	return strings.Join([]string{cmd.title, cmd.words, cmd.group, a.keysLabel(cmd)}, " ")
 }
 
+// keyRowIndex is the row of the list the keys are on, -1 for none: the
+// list's choice, which j and k move as the arrow keys do.
 func (a *App) keyRowIndex() int {
-	if !a.keyRowShown {
+	i := *a.listState().Selected
+	if i >= len(a.visibleIssues()) {
 		return -1
 	}
-	return slices.IndexFunc(a.visibleIssues(), func(i Issue) bool { return i.Number == a.keyRow })
+	return i
 }
+
+func (a *App) keyRow() int {
+	if i := a.keyRowIndex(); i >= 0 {
+		return a.visibleIssues()[i].Number
+	}
+	return 0
+}
+
+func (a *App) setKeyRow(number int) {
+	*a.listState().Selected = slices.IndexFunc(a.visibleIssues(), func(i Issue) bool { return i.Number == number })
+}
+
+func (a *App) openKeyRow() { a.openIssue(a.keyRow()) }
 
 // moveCursor moves the keyboard's place in the list, starting from the
 // first row in view.
 func (a *App) moveCursor(by int) {
-	visible := a.visibleIssues()
-	if len(visible) == 0 {
+	n := len(a.visibleIssues())
+	if n == 0 {
 		return
 	}
+	s := a.listState()
 	i := a.keyRowIndex()
 	if i < 0 {
-		first, _ := a.listState().Visible()
-		i = min(max(first, 0), len(visible)-1)
+		first, _ := s.Visible()
+		i = min(max(first, 0), n-1)
 	} else {
-		i = min(max(i+by, 0), len(visible)-1)
+		i = min(max(i+by, 0), n-1)
 	}
-	a.keyRow, a.keyRowShown = visible[i].Number, true
-	a.listState().ScrollIntoView(i)
+	*s.Selected = i
+	s.ScrollIntoView(i)
 }
 
 func (a *App) toggleViewed() {

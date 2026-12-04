@@ -149,11 +149,11 @@ func (a *App) issueList(c *ui.Context, visible []Issue) {
 	t := c.Theme()
 	state := a.listState()
 	state.Key = func(i int) any { return visible[i].Number }
-	state.Label = func(i int) string { return visible[i].Title }
+	state.SelectionColor = paletteFor(c).rowHover
 	now := time.Now()
-	ui.List(c, state, len(visible), func(i int) {
-		a.issueRow(c, visible[i], now)
-	}).Fill().Padding(listBarH, 0, footerH, 0).ScrollbarInsets(listBarH, 0, footerH, 0).Children(func() {
+	// Inset by the card's hairline, which the rows' opaque backgrounds
+	// would cover.
+	list := ui.List(c, state, len(visible)).Fill().Padding(listBarH, 1, footerH, 1).ScrollbarInsets(listBarH, 0, footerH, 0).Children(func() {
 		if len(visible) > 0 {
 			return
 		}
@@ -182,6 +182,10 @@ func (a *App) issueList(c *ui.Context, visible []Issue) {
 			ui.Text(c, message).FontSize(14).TextColor(t.TextMuted)
 		})
 	})
+	list.Rows(func(row ui.ListRow) { a.issueRow(row, visible[row.Index], now) })
+	if list.Submitted() {
+		a.openKeyRow()
+	}
 }
 
 func (a *App) metaText(i Issue, now time.Time) string {
@@ -211,7 +215,8 @@ func (a *App) titleMenu(i Issue) func(m *ui.Menu) {
 	}
 }
 
-func (a *App) issueRow(c *ui.Context, i Issue, now time.Time) {
+func (a *App) issueRow(r ui.ListRow, i Issue, now time.Time) {
+	c := r.Context
 	t := c.Theme()
 	pal := paletteFor(c)
 	selected := a.selected[i.Number]
@@ -222,23 +227,25 @@ func (a *App) issueRow(c *ui.Context, i Issue, now time.Time) {
 	row := ui.Row(c).Gap(10).Padding(pad, 16, pad, 16).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.divider).
 		Cursor(ui.CursorPointer).Label(i.Kind.Singular() + " #" + strconv.Itoa(i.Number) + ": " + i.Title + ". Open description and comments.")
 	bg := ui.Transparent
-	onKey := a.keyRowShown && a.keyRow == i.Number
 	switch {
 	case selected:
 		bg = t.Accent.Alpha(0.08)
 		row.InsetShadow(3, 0, 0, 0, t.Accent)
-	case onKey || row.Hovered():
+	case r.Selected():
+		bg = pal.rowHover
+		row.InsetShadow(3, 0, 0, 0, t.Accent.Alpha(0.55))
+	case r.Hovered():
 		bg = pal.rowHover
 	}
-	if row.Hovered() {
+	if r.Hovered() {
 		a.hoverRow(c, i.Number)
 	}
-	if onKey && !selected {
-		row.InsetShadow(3, 0, 0, 0, t.Accent.Alpha(0.55))
+	// Opaque, so that the list's own rounded hover and choice under it
+	// do not show.
+	row.Background(row.AnimateColor("bg", bg.Over(pal.card), quick))
+	if row.RowClicked() {
+		a.openIssue(i.Number)
 	}
-	row.Background(row.AnimateColor("bg", bg, quick))
-	number := i.Number
-	row.OnClick(func() { a.openIssue(number) })
 	row.Children(func() {
 		checked := selected
 		if ui.Checkbox(c.Key("select"), &checked, "").Label("Select #"+strconv.Itoa(i.Number)).Margin(1, 0, 0, 0).Changed() {

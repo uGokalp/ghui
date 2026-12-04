@@ -37,13 +37,9 @@ type CachedDetail struct {
 type App struct {
 	ws *Workspace
 	// id keys the tab's elements; begun says its first reads have started.
-	id     int
-	begun  bool
-	closed bool
-	// keyRow is the number of the list's row the keyboard is on, shown
-	// once a key moves it.
-	keyRow          int
-	keyRowShown     bool
+	id              int
+	begun           bool
+	closed          bool
 	focusCommentBox bool
 	commentHandle   ui.Handle
 	// bg tracks background work, so tests can wait for it.
@@ -80,7 +76,7 @@ type App struct {
 	err          string
 	storageError string
 	updated      string
-	lists        map[string]*ui.ListState
+	lists        map[string]*issueList
 	stateTab     int
 
 	activeIssue           int
@@ -233,7 +229,7 @@ func newApp(repo Repository, kind ItemKind) *App {
 	a := &App{
 		repo: repo, kind: kind, state: "OPEN", sort: "Newest",
 		author: allAuthors, label: allLabels, assignee: allAssignees, milestone: allMilestones,
-		selected: map[int]bool{}, listCache: map[string]IssuePage{}, lists: map[string]*ui.ListState{},
+		selected: map[int]bool{}, listCache: map[string]IssuePage{}, lists: map[string]*issueList{},
 		detailCache: map[int]CachedDetail{},
 		diffViewed:  map[string]bool{}, diffClosedDirs: map[string]bool{}, diffCollapsed: map[string]bool{}, openCounts: map[ItemKind]int{},
 		closeOp: newWriteOp(), closePROp: newWriteOp(), mergeOp: newWriteOp(), readyOp: newWriteOp(), commentOp: newWriteOp(), lineCommentOp: newWriteOp(),
@@ -271,10 +267,17 @@ func (a *App) listState() *ui.ListState {
 	key := a.repo.lower() + "_" + a.listKey()
 	s := a.lists[key]
 	if s == nil {
-		s = &ui.ListState{}
+		s = &issueList{row: -1}
+		s.Selected = &s.row
 		a.lists[key] = s
 	}
-	return s
+	return &s.ListState
+}
+
+// issueList is a list's place and the row its keys are on.
+type issueList struct {
+	ui.ListState
+	row int
 }
 
 // cacheDetail keeps a page for reopening, dropping the least recently
@@ -598,7 +601,7 @@ func (a *App) openIssue(number int) {
 		return
 	}
 	a.pendingURLDiff = false
-	a.keyRow = number
+	a.setKeyRow(number)
 	if number != a.diffFor {
 		a.dropDiff()
 	}
