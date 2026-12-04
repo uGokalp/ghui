@@ -32,7 +32,7 @@ var keyNames = func() map[ui.Key]keyName {
 		ui.KeyMinus: {"-", "-", "-"}, ui.KeyEqual: {"=", "=", "="}, ui.KeyComma: {",", ",", ","}, ui.KeyPeriod: {".", ".", "."},
 		ui.KeySlash: {"/", "/", "/"}, ui.KeySemicolon: {";", ";", ";"}, ui.KeyQuote: {"'", "'", "'"},
 		ui.KeyBracketLeft: {"[", "[", "["}, ui.KeyBracketRight: {"]", "]", "]"}, ui.KeyBackslash: {"\\", "\\", "\\"},
-		ui.KeyBackquote: {"`", "`", "`"}, ui.KeyBack: {"back", "Back", ""},
+		ui.KeyBackquote: {"`", "`", "`"}, ui.KeyBack: {"back", "Back", ""}, ui.KeyForward: {"forward", "Forward", ""},
 	}
 	for i, k := range []ui.Key{ui.KeyF1, ui.KeyF2, ui.KeyF3, ui.KeyF4, ui.KeyF5, ui.KeyF6, ui.KeyF7, ui.KeyF8, ui.KeyF9, ui.KeyF10, ui.KeyF11, ui.KeyF12} {
 		n := "F" + itoa(i+1)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"path"
 	"strconv"
@@ -21,8 +20,13 @@ type guideJob struct {
 	started time.Time
 	agent   string
 	hunks   int
+	// visited are the stops left behind; the one shown counts as read too.
 	visited map[int]bool
 }
+
+func (j *guideJob) read(i, shown int) bool { return i == shown || j.visited[i] }
+
+func (j *guideJob) readCount(shown int) int { return len(j.visited) + b2i(!j.visited[shown]) }
 
 func (a *App) guideKey() string { return guideKey(a.repo, a.activeIssue, a.detail.Issue.HeadOID) }
 
@@ -43,7 +47,7 @@ func (a *App) startGuide() {
 	agent, err := findGuideAgent(a.ws.guideAgent)
 	job := &guideJob{started: time.Now(), visited: map[int]bool{}}
 	a.ws.guides[key] = job
-	a.guideStop, a.guideFiles = 0, nil
+	a.resetGuideStop()
 	if err != nil {
 		job.err = err.Error()
 		return
@@ -51,7 +55,7 @@ func (a *App) startGuide() {
 	digest, refs := guideDigest(issue, repo, patches)
 	job.loading, job.agent, job.hunks = true, agent.Name(), len(refs)
 	a.ws.bg.Go(func() {
-		g, err := writeGuide(context.Background(), agent, digest, len(refs))
+		g, err := writeGuide(a.ws.life, agent, digest, len(refs))
 		if err == nil {
 			g.resolve(refs, patches)
 			if len(g.Chapters) == 0 {
@@ -94,7 +98,7 @@ func (a *App) loadGuide(write bool) {
 	}
 	job := &guideJob{loading: true, started: time.Now(), agent: "ghui", visited: map[int]bool{}}
 	a.ws.guides[key] = job
-	a.guideStop, a.guideFiles = 0, nil
+	a.resetGuideStop()
 	a.ws.bg.Go(func() {
 		g, err := readGuide(key)
 		if g != nil {
@@ -142,8 +146,16 @@ func (a *App) guideStep(by int) {
 }
 
 func (a *App) showGuideStop(i int) {
+	if job := a.guideJob(); job != nil {
+		job.visited[a.guideStop] = true
+	}
 	a.guideStop = i
-	a.guideList.ScrollTo(0, ui.Start)
+	a.guideList = ui.ListState{}
+}
+
+func (a *App) resetGuideStop() {
+	a.guideStop, a.guideFiles = 0, nil
+	a.guideList = ui.ListState{}
 }
 
 // guideFile is the file of one hunk, as a stop shows it, kept so that its
@@ -217,18 +229,18 @@ func (a *App) guideSidebar(c *ui.Context, pal *palette) {
 					ui.Text(c, ch.Title).FontSize(11.5).FontWeight(650).TextColor(pal.textFaint).Padding(10, 0, 4, 10)
 					for _, s := range ch.Stops {
 						i := place
-						a.guideRow(c, pal, i, s.Title, importanceColor(pal, s.Importance), job.visited[i], "")
+						a.guideRow(c, pal, i, s.Title, importanceColor(pal, s.Importance), job.read(i, a.guideStop), "")
 						place++
 					}
 				}
 				if len(g.others) > 0 {
 					ui.Box(c).Height(1).Background(pal.divider).Margin(8, 10)
-					a.guideRow(c, pal, place, "Other changes", pal.textFaint, job.visited[place], strconv.Itoa(len(g.others)))
+					a.guideRow(c, pal, place, "Other changes", pal.textFaint, job.read(place, a.guideStop), strconv.Itoa(len(g.others)))
 				}
 			})
 		})
 		ui.Row(c).Height(40).Shrink(0).Padding(0, 16, 4, 16).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.divider).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d of %d read", len(job.visited), job.places())).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
+			ui.Text(c, fmt.Sprintf("%d of %d read", job.readCount(a.guideStop), job.places())).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
 			if g.Agent != "" {
 				ui.Text(c, "by "+g.Agent).FontSize(12).TextColor(pal.textFaint)
 			}
@@ -316,7 +328,6 @@ func (a *App) guideStopView(c *ui.Context, pal *palette, job *guideJob) {
 	if a.guideStop >= job.places() {
 		a.guideStop = 0
 	}
-	job.visited[a.guideStop] = true
 	var refs []hunkRef
 	var title, summary, chapter, importance string
 	if a.guideStop < len(stops) {
@@ -336,7 +347,16 @@ func (a *App) guideStopView(c *ui.Context, pal *palette, job *guideJob) {
 	}
 	rows := len(refs) + 2
 	ls := &a.guideList
-	ls.Key = func(i int) any { return i }
+	keys := uniqueKeys(refs)
+	ls.Key = func(i int) any {
+		switch i {
+		case 0:
+			return "header"
+		case rows - 1:
+			return "nav"
+		}
+		return keys[i-1]
+	}
 	ui.List(c.Key("guide_"+strconv.Itoa(a.guideStop)), ls, rows, func(i int) {
 		ui.Column(c).MaxWidth(1100).Margin(0, ui.Auto).FillWidth().Children(func() {
 			switch {

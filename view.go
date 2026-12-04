@@ -74,6 +74,7 @@ func labelColor(color string) ui.Color {
 }
 
 func (a *App) listView(c *ui.Context, pal *palette) {
+	a.applySearchWhenDue(c)
 	visible := a.visibleIssues()
 	items := a.kind.Plural()
 	if a.chatgptReviewError != "" || a.err != "" {
@@ -117,7 +118,8 @@ func (a *App) listHeader(c *ui.Context, pal *palette, visible []Issue) {
 		field.Tooltip("Filter loaded " + items + " locally. Load more to include older " + items + ". ⌘F").
 			Grow(1).MinWidth(140).MaxWidth(420)
 		if changed {
-			a.searchChanged()
+			a.searchChanged(c.Now())
+			c.After(searchDelay)
 		}
 		clear := ui.ButtonBase(c).Height(26).Padding(0, 8).Radius(6).Label("Clear filters").TextColor(pal.textMuted)
 		if !a.filtered() {
@@ -240,11 +242,7 @@ func (a *App) issueRow(c *ui.Context, i Issue, now time.Time) {
 	row.Children(func() {
 		checked := selected
 		if ui.Checkbox(c.Key("select"), &checked, "").Label("Select #"+strconv.Itoa(i.Number)).Margin(1, 0, 0, 0).Changed() {
-			if checked {
-				a.selected[i.Number] = true
-			} else {
-				delete(a.selected, i.Number)
-			}
+			a.setSelected(i.Number, checked)
 		}
 		ui.Icon(c, statusIcon(i)).TextColor(statusColor(i)).Size(16, 16).Margin(1, 0, 0, 0).Shrink(0).Tooltip(i.status())
 		if a.compact() {
@@ -556,3 +554,13 @@ func filterItems(c *ui.Context, sel ui.SelectParts[string], value *string, optio
 		})
 	}
 }
+
+func (a *App) setSelected(number int, on bool) {
+	if on {
+		a.selected[number] = true
+	} else {
+		delete(a.selected, number)
+	}
+}
+
+func (a *App) toggleSelected(number int) { a.setSelected(number, !a.selected[number]) }

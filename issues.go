@@ -438,7 +438,9 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 	} else {
 		close(recentArrived)
 	}
-	show := func(loaded IssuePage, latest []Issue, done bool) bool {
+	// show reports false, with the recent read's error if it failed, once
+	// the list should stop.
+	show := func(loaded IssuePage, latest []Issue, done bool) (bool, error) {
 		// Earlier batches are stored already; the last one stores every row,
 		// as hiding rows missing from the refresh needs the whole range.
 		toStore := loaded
@@ -452,7 +454,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 			stored = loaded
 		}
 		if cancelled(r.read.ctx) {
-			return false
+			return false, nil
 		}
 		if done {
 			recentRead.Wait()
@@ -461,7 +463,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 		select {
 		case <-recentArrived:
 			if recentErr != nil {
-				return false
+				return false, recentErr
 			}
 			arrived = recent
 		default:
@@ -471,7 +473,7 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 		shown.Issues = mergeRecentPRs(stored.Issues, arrived)
 		shown.Supplemental = filterIssues(arrived, func(i Issue) bool { return !canonical[i.Number] })
 		emit(FetchResult{Request: r, Page: shown, Done: done, Stored: storageError == "" && !noCache(), StorageError: storageError})
-		return true
+		return true, nil
 	}
 
 	// A short first batch loads beside the whole page and shows if it comes
@@ -538,11 +540,11 @@ func fetchList(r FetchRequest, emit func(FetchResult)) {
 		}
 		refreshed := refreshThrough.Number == 0 || compareOldest(last, refreshThrough) <= 0
 		done := (remaining <= 0 && refreshed) || !page.HasNext || len(page.Issues) == 0 || page.Cursor == cursor
-		ok := show(loaded, page.Issues, done)
+		ok, err := show(loaded, page.Issues, done)
 		showing.Unlock()
 		if !ok {
-			if recentErr != nil {
-				fail(recentErr)
+			if err != nil {
+				fail(err)
 			}
 			return
 		}

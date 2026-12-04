@@ -96,7 +96,7 @@ func (a *App) startLineComment(f *diffFile) {
 		return
 	}
 	d := *a.lineDraft
-	line := linesOf(f.patch).fileLine(d.side, d.line)
+	line := f.lines.fileLine(d.side, d.line)
 	if line == 0 {
 		a.lineCommentOp.errors[a.activeIssue] = "That line is not in this pull request's diff."
 		return
@@ -169,7 +169,7 @@ func decodeLineComment(source string) (Comment, error) {
 // the one being written, each as high as its text wraps to at width.
 func (a *App) lineAnnotations(c *ui.Context, f *diffFile, width float32) []editor.DiffAnnotation {
 	var out []editor.DiffAnnotation
-	pl := linesOf(f.patch)
+	pl := f.lines
 	textWidth := max(width-lineCommentInset, 200)
 	for _, cm := range a.detail.Comments {
 		if cm.Kind != CommentInline || cm.Path != f.name || cm.Outdated {
@@ -240,7 +240,7 @@ func (a *App) lineDraftForm(c *ui.Context, f *diffFile) {
 	pal := paletteFor(c)
 	d := a.lineDraft
 	posting := a.lineCommentOp.loading
-	line := linesOf(f.patch).fileLine(d.side, d.line)
+	line := f.lines.fileLine(d.side, d.line)
 	ui.Text(c, fmt.Sprintf("Comment on line %s%d", either(d.side == editor.DiffOld, "L", "R"), line)).FontSize(12.5).FontWeight(600).TextColor(pal.textMuted)
 	ui.TextArea(c.Key("line_draft"), &d.text).FontSize(14).Lines(3, 3).Disabled(posting).Label("Line comment").
 		Placeholder("Leave a comment on this line").Bind(&a.lineDraftHandle).OnTextKey(func(k ui.TextKey) bool {

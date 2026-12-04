@@ -124,6 +124,10 @@ func run(dest GithubDestination, startURL string, state workspaceState, stateErr
 		w.win.Show()
 		w.win.Focus()
 	})
+	mygo.App.OnWillQuit(func(e *mygo.QuitEvent) {
+		w.quitting()
+		w.saves.Wait()
+	})
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(w.menu())
 		w.win = mygo.NewWindow(mygo.WindowOptions{

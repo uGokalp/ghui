@@ -149,7 +149,9 @@ func (w *Workspace) restore(state workspaceState, err error) {
 // saveInBackground runs save off the main thread; a failure shows as the
 // workspace's storage error, naming what was not saved.
 func (w *Workspace) saveInBackground(what string, save func() error) {
+	w.saves.Add(1)
 	w.bg.Go(func() {
+		defer w.saves.Done()
 		if err := save(); err != nil {
 			w.saveFailed(what, err)
 		}

@@ -474,8 +474,8 @@ func TestListView(t *testing.T) {
 	if a.searchInput != "docs" {
 		t.Fatalf("search input = %q", a.searchInput)
 	}
-	a.search = a.searchInput
 	tt.Frame()
+	tt.Advance(searchDelay)
 	if tt.HasText("Add arm64") || !tt.HasText("Fix docs") {
 		t.Errorf("filter did not apply: %q", tt.Texts())
 	}
@@ -667,6 +667,29 @@ func TestFilesTab(t *testing.T) {
 	}
 }
 
+func TestFilesTabByArrowKeys(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{}}
+	f.install(t)
+	a, _ := testApp(t, KindPRs)
+	a.activeIssue = 7
+	a.detail = IssueDetail{Issue: Issue{Kind: KindPRs, Number: 7, Title: "Add arm64", State: "OPEN", ChangedFiles: 3}}
+	a.detailLoaded = true
+	tt := ui.NewTester(a.view, 1400, 800)
+	if err := tt.Click("Conversation"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if !a.diffVisible {
+		t.Fatal("the right arrow did not show the files")
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if a.diffVisible {
+		t.Error("the left arrow did not return to the discussion")
+	}
+}
+
 func TestPullRequestChecksAndReview(t *testing.T) {
 	var n gqlIssue
 	err := json.Unmarshal([]byte(`{"__typename":"PullRequest","number":5,"title":"x","authorAssociation":"MEMBER","reviewDecision":"APPROVED",
@@ -715,6 +738,15 @@ func TestCommandPalette(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if a.pal.index != 1 {
+		t.Errorf("the arrows moved to row %d, want 1", a.pal.index)
+	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if a.pal.open || a.activeIssue != 6 {
@@ -792,14 +824,9 @@ func TestSwitchRepository(t *testing.T) {
 	if err := tt.Click("Switch repository"); err != nil {
 		t.Fatal(err)
 	}
-	for range 200 {
-		for _, fn := range q.take() {
-			fn()
-		}
-		if a.ws.accountRepos != nil {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	a.ws.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
 	}
 	tt.Frame()
 	for _, want := range []string{"Recent", "vlang/ui", "Your repositories", "egoist/mygo", "cli/cli", "open now"} {
@@ -1119,8 +1146,8 @@ func TestSearchFieldClearsWithEscapeAndButton(t *testing.T) {
 	tt.Frame()
 	tt.Type("bug")
 	tt.Frame()
-	if a.searchInput != "bug" || a.searchGen == 0 {
-		t.Fatalf("typed: input %q, generation %d", a.searchInput, a.searchGen)
+	if a.searchInput != "bug" || a.searchDue.IsZero() {
+		t.Fatalf("typed: input %q, due %v", a.searchInput, a.searchDue)
 	}
 	if os.Getenv("SNAP") != "" {
 		savePNG(t, tt, "search_focused.png")
@@ -1130,21 +1157,24 @@ func TestSearchFieldClearsWithEscapeAndButton(t *testing.T) {
 		tt.SetDark(false)
 		tt.Frame()
 	}
-	typed := a.searchGen
+	tt.Advance(searchDelay)
+	if a.search != "bug" || !a.searchDue.IsZero() {
+		t.Fatalf("after the pause: search %q, due %v", a.search, a.searchDue)
+	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.searchInput != "" || a.searchGen == typed {
-		t.Fatalf("Escape: input %q, generation %d", a.searchInput, a.searchGen)
+	tt.Advance(searchDelay)
+	if a.searchInput != "" || a.search != "" {
+		t.Fatalf("Escape: input %q, search %q", a.searchInput, a.search)
 	}
 	tt.Type("x")
 	tt.Frame()
-	typed = a.searchGen
 	if err := tt.Click("Clear"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if a.searchInput != "" || a.searchGen == typed {
-		t.Fatalf("Clear: input %q, generation %d", a.searchInput, a.searchGen)
+	tt.Advance(searchDelay)
+	if a.searchInput != "" || a.search != "" || !a.searchDue.IsZero() {
+		t.Fatalf("Clear: input %q, search %q, due %v", a.searchInput, a.search, a.searchDue)
 	}
 }
 
@@ -1259,5 +1289,111 @@ func TestFetchListShowsClosedPRsBeforeRecentlyActiveOnes(t *testing.T) {
 	r := <-results
 	if !r.Done || r.Err != "" || len(r.Page.Issues) != 3 || len(r.Page.Supplemental) != 1 || r.Page.Supplemental[0].Number != 3 {
 		t.Fatalf("page = %+v", r)
+	}
+}
+
+func TestToggleSelectedForgetsUnselected(t *testing.T) {
+	a, _ := testApp(t, KindPRs)
+	a.toggleSelected(7)
+	a.toggleSelected(7)
+	if len(a.selected) != 0 {
+		t.Errorf("selected = %v after selecting and unselecting", a.selected)
+	}
+}
+
+func TestStopCIResultStaysWithItsRepository(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"actions/runs": "", "graphql": `{"data":{}}`}}
+	f.install(t)
+	a, q := testApp(t, KindPRs)
+	a.startStopCI()
+	a.changeRepository(Repository{Owner: "vlang", Name: "ui"})
+	if a.stopCILoading {
+		t.Error("the new repository waits on the old one's Stop CI")
+	}
+	a.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	if a.stopCIMessage != "" {
+		t.Errorf("the old repository's result showed in the new one: %q", a.stopCIMessage)
+	}
+}
+
+func TestQuitWaitsForWorkspaceSaves(t *testing.T) {
+	w := newWorkspace()
+	w.postFn = (&queue{}).post
+	release := make(chan struct{})
+	saved := false
+	w.saveInBackground("your tabs", func() error {
+		<-release
+		saved = true
+		return nil
+	})
+	waited := make(chan struct{})
+	go func() {
+		w.saves.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+		t.Fatal("the quit did not wait for the save")
+	default:
+	}
+	close(release)
+	<-waited
+	if !saved {
+		t.Error("the save had not finished when the quit went on")
+	}
+}
+
+func TestGuideStopsCountAsReadOnceShown(t *testing.T) {
+	a, _ := testApp(t, KindPRs)
+	a.activeIssue = 4
+	g := &guide{Chapters: []guideChapter{{Stops: []guideStop{{Title: "a"}, {Title: "b"}, {Title: "c"}}}}}
+	job := &guideJob{guide: g, visited: map[int]bool{}}
+	a.ws.guides[a.guideKey()] = job
+	if n := job.readCount(a.guideStop); n != 1 {
+		t.Errorf("read before moving = %d, want the stop shown", n)
+	}
+	a.guideList.Key = func(int) any { return 0 }
+	a.guideStep(1)
+	if n := job.readCount(a.guideStop); n != 2 || !job.read(0, a.guideStop) || !job.read(1, a.guideStop) || job.read(2, a.guideStop) {
+		t.Errorf("read after one step = %d, visited %v", n, job.visited)
+	}
+	if a.guideList.Key != nil {
+		t.Error("the next stop kept the last one's list state")
+	}
+}
+
+func TestUniqueKeysNumberRepeats(t *testing.T) {
+	keys := uniqueKeys([]string{"a", "b", "a"})
+	if keys[0] == keys[2] || keys[0] != (repeat[string]{"a", 0}) || keys[2] != (repeat[string]{"a", 1}) {
+		t.Errorf("keys = %v", keys)
+	}
+}
+
+func TestAccountRepositoriesRetryAfterAFailure(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{}}
+	f.install(t)
+	a, q := testApp(t, KindPRs)
+	w := a.ws
+	w.loadAccountRepositories()
+	w.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	if w.accountReposError == "" {
+		t.Fatal("the failed load reported no error")
+	}
+	f.mu.Lock()
+	f.responses["user/repos"] = "\"cli/cli\"\n"
+	f.mu.Unlock()
+	w.loadAccountRepositories()
+	w.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	if len(w.accountRepos) != 1 || w.accountReposError != "" {
+		t.Errorf("after a retry: %v, %q", w.accountRepos, w.accountReposError)
 	}
 }

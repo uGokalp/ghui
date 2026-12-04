@@ -263,12 +263,14 @@ func (a *App) shortcutRow(c *ui.Context, pal *palette, cmd *command, divider boo
 		if len(keys) == 0 && !recording {
 			ui.Text(c, "No shortcut").FontSize(12).TextColor(pal.textFaint)
 		}
-		add := iconButton(c, iconPlus, "Add a shortcut for "+cmd.title).Shrink(0)
-		if !hovered || recording {
+		add := iconButton(c.Key("add"), iconPlus, "Add a shortcut for "+cmd.title).Shrink(0)
+		if recording {
 			add.Invisible()
 		}
+		// Faded rather than invisible, so the keyboard still reaches it.
+		add.Opacity(either(hovered || row.FocusWithin(), float32(1), 0))
 		add.OnClick(func() { w.startRecording(cmd, len(w.keys.of(cmd))) })
-		reset := iconButton(c, iconUndo, "Reset to "+keysText(cmd.keys)).Shrink(0)
+		reset := iconButton(c.Key("reset"), iconUndo, "Reset to "+keysText(cmd.keys)).Shrink(0)
 		if !w.keys.customized(cmd) {
 			reset.Invisible()
 		}

@@ -222,6 +222,12 @@ func (a *App) inboxView(c *ui.Context, pal *palette) {
 		}
 		return items[rows[i].item].Issue.URL
 	}
+	ls.Label = func(i int) string {
+		if rows[i].item < 0 {
+			return inboxTitles[rows[i].section]
+		}
+		return items[rows[i].item].Issue.Title
+	}
 	ui.List(c.Key("inbox"), ls, len(rows), func(i int) {
 		r := rows[i]
 		if r.item < 0 {

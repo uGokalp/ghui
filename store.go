@@ -189,7 +189,8 @@ func saveIssue(ctx context.Context, db *sqlite.DB, repo Repository, issue Issue,
 	return err
 }
 
-// withTransaction runs fn inside BEGIN IMMEDIATE on the shared connection.
+// withTransaction runs fn on the shared connection, one writer at a time.
+// MyGo's SQLite refuses SAVEPOINT, so fn runs without a transaction there.
 func withTransaction(fn func(ctx context.Context, db *sqlite.DB) error) error {
 	db, err := database()
 	if err != nil {

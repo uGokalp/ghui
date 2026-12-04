@@ -29,12 +29,13 @@ func fetchAccountRepositories(ctx context.Context) ([]Repository, error) {
 	return repos, nil
 }
 
-// loadAccountRepositories reads the gh account's repositories, once a session.
+// loadAccountRepositories reads the gh account's repositories, once a
+// session unless it fails.
 func (w *Workspace) loadAccountRepositories() {
 	if w.accountReposAsked {
 		return
 	}
-	w.accountReposAsked = true
+	w.accountReposAsked, w.accountReposError = true, ""
 	w.bg.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -42,7 +43,7 @@ func (w *Workspace) loadAccountRepositories() {
 		w.post(func() {
 			w.accountRepos = account
 			if err != nil {
-				w.accountReposError = err.Error()
+				w.accountReposAsked, w.accountReposError = false, err.Error()
 			}
 		})
 	})

@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -163,11 +162,11 @@ func (a *App) branchLine(c *ui.Context, issue Issue, now time.Time) {
 	ui.Row(c).Gap(5).Wrap().AlignItems(ui.Center).Margin(0, 0, 0, 2).Children(func() {
 		ui.Text(c, who).FontSize(14).FontWeight(600).SingleLine()
 		muted(verb)
-		a.branchChip(c, issue.BaseRef)
+		a.branchChip(c.Key("base"), issue.BaseRef)
 		muted("from")
-		a.branchChip(c, issue.HeadRef)
+		a.branchChip(c.Key("head"), issue.HeadRef)
 		head := issue.HeadRef
-		copyHead := ui.ButtonBase(c).Size(24, 24).Radius(5).Center().Label("Copy branch name").Tooltip("Copy " + head)
+		copyHead := ui.ButtonBase(c.Key("copy_head")).Size(24, 24).Radius(5).Center().Label("Copy branch name").Tooltip("Copy " + head)
 		copyHead.Background(copyHead.AnimateColor("bg", either(copyHead.Hovered(), pal.rowHover, ui.Transparent), quick))
 		copyHead.OnClick(func() { a.copyText(head) }).Children(func() { ui.Icon(c, iconCopy).Size(13, 13).TextColor(pal.textMuted) })
 		if issue.State == "MERGED" && issue.MergedAt != "" {
@@ -179,7 +178,7 @@ func (a *App) branchLine(c *ui.Context, issue Issue, now time.Time) {
 		if marker := a.chatgptReviewMarker(issue); marker != "" {
 			muted(marker)
 		}
-		review := ui.ButtonBase(c).Height(24).Padding(0, 6).Radius(5).Label("Review changes").Tooltip("Show the files changed")
+		review := ui.ButtonBase(c.Key("review")).Height(24).Padding(0, 6).Radius(5).Label("Review changes").Tooltip("Show the files changed")
 		review.Background(review.AnimateColor("bg", either(review.Hovered(), c.Theme().Accent.Alpha(0.1), ui.Transparent), quick))
 		review.OnClick(a.showDiff).Children(func() {
 			ui.Text(c, "Review changes →").FontSize(13.5).FontWeight(600).TextColor(c.Theme().Accent)
@@ -288,7 +287,7 @@ func (a *App) mergeActions(c *ui.Context, issue Issue) {
 			if a.markingReady() {
 				label = "Marking ready…"
 			}
-			button(c, label, primaryButton, !a.canMarkReady()).
+			button(c.Key("ready"), label, primaryButton, !a.canMarkReady()).
 				Tooltip("Mark this draft pull request ready for review on GitHub.").
 				Label(fmt.Sprintf("Mark pull request #%d ready for review", issue.Number)).OnClick(a.startMarkReady)
 		} else {
@@ -300,7 +299,7 @@ func (a *App) mergeActions(c *ui.Context, issue Issue) {
 			if issue.hasMergeConflicts() {
 				tip = "Resolve merge conflicts and refresh before squash merging."
 			}
-			button(c, label, primaryButton, !a.canSquashMerge()).Tooltip(tip).
+			button(c.Key("squash"), label, primaryButton, !a.canSquashMerge()).Tooltip(tip).
 				Label(fmt.Sprintf("Squash merge pull request #%d", issue.Number)).OnClick(a.squashMergeCurrent)
 		}
 		if issue.codexReviewPassed() {
@@ -347,9 +346,10 @@ func (a *App) checksSection(c *ui.Context, issue Issue) {
 			iconButton(c, iconExternal, "Open checks on GitHub").OnClick(func() { openBrowser(target) })
 		})
 		ui.Column(c).Padding(0, 0, 6).Children(func() {
+			keys := uniqueKeys(shown)
 			for k, ch := range shown {
 				url := ch.URL
-				row := ui.ButtonBase(c.Key("check_"+strconv.Itoa(k))).Height(30).Padding(0, 16, 0, 60).Gap(8).
+				row := ui.ButtonBase(c.Key(keys[k])).Height(30).Padding(0, 16, 0, 60).Gap(8).
 					AlignItems(ui.Center).Justify(ui.Start).Label(ch.Name).Tooltip("Open " + ch.Name).Disabled(url == "")
 				row.Background(row.AnimateColor("bg", either(row.Hovered(), pal.rowHover, ui.Transparent), quick))
 				row.OnClick(func() { openBrowser(url) }).Children(func() {

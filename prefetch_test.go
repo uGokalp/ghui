@@ -164,3 +164,22 @@ func TestOpeningAPullRequestLoadsItsFilesAhead(t *testing.T) {
 		t.Fatalf("files did not show at once: loaded %v, %d files", a.diffLoaded, len(a.diffFiles))
 	}
 }
+
+func TestSwitchingRepositoryForgetsADiffPrefetch(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": prefetchPatch}}
+	f.install(t)
+	a, q := testApp(t, KindPRs)
+	pr := Issue{Kind: KindPRs, Number: 7, State: "OPEN", ChangedFiles: 1}
+	a.prefetchDiff(pr)
+	a.changeRepository(Repository{Owner: "vlang", Name: "ui"})
+	a.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	before := len(diffCalls(f))
+	a.prefetchDiff(pr)
+	a.bg.Wait()
+	if len(diffCalls(f)) == before {
+		t.Error("the new repository's pull request #7 was not prefetched")
+	}
+}

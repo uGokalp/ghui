@@ -27,6 +27,7 @@ type diffFile struct {
 	key    string // in diffViewed and diffCollapsed: repository, pull request and path
 	status string
 	patch  editor.FilePatch
+	lines  patchLines
 	state  *editor.DiffState
 	added  int
 	gone   int
@@ -56,6 +57,13 @@ type diffLayout struct {
 	treeFilter  string
 }
 
+// diffRowKey names a row of the diff by its file's path, so the rows in
+// view stay put as a refresh adds or drops files above them.
+type diffRowKey struct {
+	file string
+	diff bool
+}
+
 type diffRow struct {
 	file int // -1 for the pull request's summary
 	diff bool
@@ -72,7 +80,7 @@ func newShownDiffFile(raw editor.FilePatch, hideSpace bool) *diffFile {
 	if hideSpace {
 		p = withoutWhitespace(raw)
 	}
-	f := &diffFile{name: p.NewName, patch: p, status: "modified"}
+	f := &diffFile{name: p.NewName, patch: p, lines: linesOf(p), status: "modified"}
 	f.rawAdded, f.rawGone = countLines(raw)
 	f.spaceOnly = hideSpace && len(p.Hunks) == 0 && len(raw.Hunks) > 0
 	switch {
@@ -262,7 +270,8 @@ func (a *App) startDiffFetch() {
 	}
 	if a.diffFor != a.activeIssue {
 		a.diffFiles, a.diffPatches, a.diffLoaded, a.diffFocus, a.diffFilter = nil, nil, false, "", ""
-		a.lineDraft, a.guideStop, a.guideFiles = nil, 0, nil
+		a.lineDraft = nil
+		a.resetGuideStop()
 		a.diffList, a.diffFileList = ui.ListState{}, ui.ListState{}
 		clear(a.diffClosedDirs)
 		a.diffChanged()
@@ -396,7 +405,13 @@ func (a *App) diffCards(c *ui.Context, pal *palette) {
 	rows, _ := a.diffRows()
 	ls := &a.diffList
 	ls.Header = func(i int) bool { return rows[i].file >= 0 && !rows[i].diff }
-	ls.Key = func(i int) any { return rows[i].file*2 + b2i(rows[i].diff) }
+	ls.Key = func(i int) any {
+		r := rows[i]
+		if r.file < 0 {
+			return diffRowKey{}
+		}
+		return diffRowKey{a.diffFiles[r.file].name, r.diff}
+	}
 	ui.List(c.Key("diff_"+strconv.Itoa(a.activeIssue)), ls, len(rows), func(i int) {
 		r := rows[i]
 		if r.file < 0 {

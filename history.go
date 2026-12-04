@@ -195,7 +195,7 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 	}
 	if s.phases || abs32(s.dx) < swipeDistance {
 		// The page and the arrow follow the fingers.
-		a.post(func() {})
+		a.services.Invalidate()
 		return true
 	}
 	s.done = true
@@ -218,7 +218,7 @@ func (a *App) swipeEnd() {
 		return
 	}
 	s.released, s.springFrom = s.last, p
-	a.post(func() {})
+	a.services.Invalidate()
 }
 
 // swipeGo goes back as fingers sweeping right move the view left, as

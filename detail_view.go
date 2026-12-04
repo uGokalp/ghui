@@ -213,7 +213,7 @@ func (a *App) detailTop(c *ui.Context, now time.Time) {
 	if title == "" {
 		title = fmt.Sprintf("%s #%d", a.kind.Singular(), a.activeIssue)
 	}
-	ui.RichText(c, ui.Span{Text: title + " "}, ui.Span{Text: fmt.Sprintf("#%d", a.activeIssue), Weight: 300, Color: t.TextMuted}).
+	ui.RichText(c.Key("title"), ui.Span{Text: title + " "}, ui.Span{Text: fmt.Sprintf("#%d", a.activeIssue), Weight: 300, Color: t.TextMuted}).
 		FontSize(26).FontWeight(500).LineHeight(1.25).Selectable().ContextMenu(a.titleMenu(issue)).Margin(4, 0, 0, 0)
 	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Gap(6).Height(30).Padding(0, 12).Radius(15).AlignItems(ui.Center).Background(statusFill(c, issue)).TextColor(ui.Hex("#ffffff")).Children(func() {
@@ -462,7 +462,7 @@ func (a *App) commentForm(c *ui.Context) {
 			if a.commentOp.loading && !posting {
 				tip = "Another comment is still being posted."
 			}
-			button(c, label, primaryButton, !a.canAddComment()).Tooltip(tip).
+			button(c.Key("comment"), label, primaryButton, !a.canAddComment()).Tooltip(tip).
 				Label(fmt.Sprintf("Comment on %s #%d", strings.ToLower(a.kind.Singular()), number)).OnClick(a.startAddComment)
 		})
 		if err := a.closeOp.errors[number]; a.kind == KindIssues && err != "" {
@@ -497,7 +497,7 @@ func (a *App) closeButton(c *ui.Context) {
 		if a.closingPR() {
 			label = "Closing…"
 		}
-		button(c, label, neutralButton, !a.canClosePR()).Tooltip("Close this pull request without merging on GitHub.").
+		button(c.Key("close"), label, neutralButton, !a.canClosePR()).Tooltip("Close this pull request without merging on GitHub.").
 			Label(fmt.Sprintf("Close pull request #%d without merging", issue.Number)).OnClick(a.startClose)
 		return
 	}
@@ -505,7 +505,7 @@ func (a *App) closeButton(c *ui.Context) {
 	if a.closingIssue() {
 		label = "Closing…"
 	}
-	button(c, label, neutralButton, !a.canCloseIssue()).Tooltip("Close this issue as completed on GitHub.").
+	button(c.Key("close"), label, neutralButton, !a.canCloseIssue()).Tooltip("Close this issue as completed on GitHub.").
 		Label(fmt.Sprintf("Close issue #%d", issue.Number)).OnClick(a.startClose)
 }
 

@@ -208,7 +208,7 @@ var commands = func() []*command {
 			run: func(a *App) { a.openIssue(a.keyRow) }},
 		{id: "list.select", group: groupLists, title: "Select item", words: "check toggle", scope: scopeList, icon: iconCheck,
 			keys: []Binding{key(0, ui.KeyX)}, when: func(a *App) bool { return a.keyRowIndex() >= 0 },
-			run: func(a *App) { a.selected[a.keyRow] = !a.selected[a.keyRow] }},
+			run: func(a *App) { a.toggleSelected(a.keyRow) }},
 		{id: "list.state", group: groupLists, title: "Switch open / closed", words: "state toggle", scope: scopeList, icon: iconFilter,
 			keys:  []Binding{key(cmdShift, ui.KeyO)},
 			label: func(a *App) string { return "Show " + strings.ToLower(a.otherState()) + " " + a.kind.Plural() },
@@ -319,18 +319,15 @@ func (a *App) keysLabel(cmd *command) string {
 	return ""
 }
 
-// shortcuts runs the commands whose keys were pressed. Keys the menu bar
-// has are left to it, so that a command runs once.
+// shortcuts declares the commands' keys. Keys the menu bar has are left
+// to it, so that a command runs once.
 func (a *App) shortcuts(c *ui.Context) {
 	if a.ws.settings.open {
 		return
 	}
-	ran := map[*command]bool{}
 	for _, use := range a.ws.keys.listening(a.enabled, a.typing(c)) {
-		if !ran[use.cmd] && c.Shortcut(use.key.Mods, use.key.Key) {
-			ran[use.cmd] = true
-			use.cmd.run(a)
-		}
+		cmd := use.cmd
+		c.OnWindowShortcut(use.key.Mods, use.key.Key, func() { cmd.run(a) })
 	}
 }
 

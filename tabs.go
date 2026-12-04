@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +15,12 @@ import (
 // another shows.
 type Workspace struct {
 	win *mygo.Window
-	// bg tracks the workspace's background work, so tests can wait for it.
-	bg sync.WaitGroup
+	// bg tracks the workspace's background work, so tests can wait for it;
+	// saves, the part of it a quit waits for.
+	bg, saves sync.WaitGroup
+	// life ends as the app quits, stopping the agents writing guides.
+	life     context.Context
+	quitting context.CancelFunc
 	// postFn replaces Window.Update in tests, as App's does.
 	postFn   func(func())
 	tabs     []*App
@@ -73,7 +78,9 @@ type Workspace struct {
 }
 
 func newWorkspace() *Workspace {
+	life, quitting := context.WithCancel(context.Background())
 	return &Workspace{
+		life: life, quitting: quitting,
 		tabSaves: orderedSave{what: "your tabs"}, favoriteSaves: orderedSave{what: "your favorites"},
 		keySaves: orderedSave{what: "your shortcuts"}, prefSaves: orderedSave{what: "your settings"},
 		drafts:  map[string]map[int]string{},

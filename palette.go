@@ -73,6 +73,11 @@ const (
 	groupAccount
 )
 
+type paletteRowKey struct {
+	group         paletteGroup
+	title, detail string
+}
+
 type paletteItem struct {
 	group  paletteGroup
 	icon   *ui.SVG
@@ -248,7 +253,10 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 	}
 	items := a.paletteMatches()
 	a.pal.index = min(max(a.pal.index, 0), max(len(items)-1, 0))
-	var chosen func()
+	choose := func(run func()) {
+		a.pal.open = false
+		run()
+	}
 	ui.DialogBase(c.Key("palette"), &a.pal.open, func(backdrop, panel ui.Element) {
 		overlay := ui.RGBA(10, 10, 30, 0.12)
 		popover := ui.Hex("#ffffff")
@@ -269,18 +277,16 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 			}
 			in := ui.TextInputBase(c.Key(fmt.Sprintf("q%d", a.pal.mode)), &a.pal.query).Grow(1).FontSize(15).Label(label).
 				Placeholder(placeholder).AutoFocus()
-			if in.Changed() {
-				a.pal.index, a.pal.reveal = 0, true
-			}
-			if c.Shortcut(0, ui.KeyDown) || c.Shortcut(ui.Ctrl, ui.KeyN) {
-				a.pal.index, a.pal.reveal = min(a.pal.index+1, len(items)-1), true
-			}
-			if c.Shortcut(0, ui.KeyUp) || c.Shortcut(ui.Ctrl, ui.KeyP) {
-				a.pal.index, a.pal.reveal = max(a.pal.index-1, 0), true
-			}
-			if (in.Submitted() || c.Shortcut(0, ui.KeyEnter)) && len(items) > 0 {
-				chosen = items[a.pal.index].run
-			}
+			in.OnChange(func() { a.pal.index, a.pal.reveal = 0, true })
+			down := func() { a.pal.index, a.pal.reveal = min(a.pal.index+1, len(items)-1), true }
+			up := func() { a.pal.index, a.pal.reveal = max(a.pal.index-1, 0), true }
+			in.OnShortcut(0, ui.KeyDown, down).OnShortcut(ui.Ctrl, ui.KeyN, down)
+			in.OnShortcut(0, ui.KeyUp, up).OnShortcut(ui.Ctrl, ui.KeyP, up)
+			in.OnSubmit(func() {
+				if len(items) > 0 {
+					choose(items[a.pal.index].run)
+				}
+			})
 		})
 		reveal := a.pal.reveal
 		a.pal.reveal = false
@@ -297,6 +303,11 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 					ui.Text(c, message).FontSize(12).TextColor(pal.textFaint).Padding(10)
 				}()
 			}
+			names := make([]paletteRowKey, len(items))
+			for i, it := range items {
+				names[i] = paletteRowKey{it.group, it.title, it.detail}
+			}
+			keys := uniqueKeys(names)
 			last := groupTop
 			for i, it := range items {
 				if a.pal.query == "" && it.group != last && it.group != groupTop {
@@ -307,7 +318,7 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 					ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(pal.textFaint).Padding(10, 10, 4, 10)
 				}
 				last = it.group
-				row := ui.Row(c.Key(i)).Height(36).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer)
+				row := ui.Row(c.Key(keys[i])).Height(36).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer)
 				bg := ui.Transparent
 				switch {
 				case i == a.pal.index:
@@ -320,9 +331,7 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 				}
 				row.Background(row.AnimateColor("bg", bg, quick))
 				run := it.run
-				if row.Clicked() {
-					chosen = run
-				}
+				row.OnClick(func() { choose(run) })
 				row.Children(func() {
 					color := it.color
 					if color == (ui.Color{}) {
@@ -338,10 +347,6 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 			}
 		})
 	})
-	if chosen != nil {
-		a.pal.open = false
-		chosen()
-	}
 }
 
 // fuzzy scores how well query's letters appear in s in order, more for

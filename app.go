@@ -54,9 +54,10 @@ type App struct {
 	state string
 	sort  string
 
-	search       string
-	searchInput  string
-	searchGen    int
+	search      string
+	searchInput string
+	// searchDue is when the typed search applies, zero when none waits.
+	searchDue    time.Time
 	author       string
 	label        string
 	assignee     string
@@ -161,12 +162,12 @@ type App struct {
 	navigated int
 	// recentDiffs are the diffs of pull requests shown last, and
 	// detailScrolls where items were scrolled, for back and forward.
-	recentDiffs   map[int]recentDiff
+	recentDiffs map[int]recentDiff
 	// prefetchedDiffs are diffs loaded before their files were asked for,
 	// and prefetchingDiff the pull request whose diff is loading so.
 	prefetchedDiffs map[int][]editor.FilePatch
 	prefetchingDiff int
-	detailScrolls map[int]ui.ListState
+	detailScrolls   map[int]ui.ListState
 	// commentKind and commentBody describe the comment being posted.
 	commentKind ItemKind
 	commentBody string
@@ -457,7 +458,7 @@ func (a *App) restoreList() {
 }
 
 func (a *App) clearFilters() {
-	a.searchGen++
+	a.searchDue = time.Time{}
 	a.search, a.searchInput = "", ""
 	a.author, a.label, a.assignee, a.milestone = allAuthors, allLabels, allAssignees, allMilestones
 }
@@ -467,17 +468,19 @@ func (a *App) filtered() bool {
 }
 
 // searchChanged filters after a pause in typing, so each key stays cheap.
-func (a *App) searchChanged() {
-	a.searchGen++
-	generation, text := a.searchGen, a.searchInput
-	time.AfterFunc(searchDelay, func() {
-		a.post(func() {
-			if generation == a.searchGen {
-				a.search = text
-				a.listState().ScrollTo(0, ui.Start)
-			}
-		})
-	})
+func (a *App) searchChanged(now time.Time) { a.searchDue = now.Add(searchDelay) }
+
+func (a *App) applySearchWhenDue(c *ui.Context) {
+	if a.searchDue.IsZero() {
+		return
+	}
+	if rest := a.searchDue.Sub(c.Now()); rest > 0 {
+		c.After(rest)
+		return
+	}
+	a.searchDue = time.Time{}
+	a.search = a.searchInput
+	a.listState().ScrollTo(0, ui.Start)
 }
 
 // visibleIssues are the loaded items the filters keep, remembered until the
@@ -843,6 +846,7 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.closeIssue()
 	a.dropDiff()
 	a.reads.cancel()
+	a.prefetchingDiff = 0
 	clear(a.recentDiffs)
 	clear(a.prefetchedDiffs)
 	clear(a.detailScrolls)
@@ -861,6 +865,8 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.openCount, a.closedCount = 0, 0
 	a.updated, a.storageError = "", ""
 	a.ciCountsKnown, a.ciCountsLoading, a.ciCountsError = false, false, ""
+	a.stopCIGeneration++
+	a.stopCILoading, a.stopCIMessage = false, ""
 	a.changeState("OPEN")
 	if a.ws.win != nil && a.ws.current() == a {
 		a.ws.win.SetTitle("GitHub · " + repo.String())

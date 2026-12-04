@@ -216,7 +216,7 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 			loading, tip = a.detailLoading, "Refresh "+strings.ToLower(a.kind.Singular())+" and comments"+refresh
 		}
 		if a.activeIssue > 0 {
-			iconButton(c, iconBack, either(a.canGoBack(), "Back", "Back to "+a.kind.Label())+a.hint("back")).OnClick(a.historyBack)
+			iconButton(c.Key("back"), iconBack, either(a.canGoBack(), "Back", "Back to "+a.kind.Label())+a.hint("back")).OnClick(a.historyBack)
 		}
 		switch {
 		case a.activeIssue == 0 && a.inboxShown:
@@ -257,7 +257,7 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 					a.diffControls(c)
 					return
 				}
-				ui.ButtonBase(c).Height(26).Padding(0, 8).Gap(5).Radius(6).AlignItems(ui.Center).TextColor(pal.textMuted).
+				ui.ButtonBase(c.Key("comments")).Height(26).Padding(0, 8).Gap(5).Radius(6).AlignItems(ui.Center).TextColor(pal.textMuted).
 					Label("Jump to comments").Tooltip("Jump to comments" + a.hint("item.comments")).Disabled(!a.detailLoaded && !a.detailCommentsLoaded).
 					OnClick(func() { a.jumpToComments = true }).Children(func() {
 					ui.Icon(c, iconComment).Size(15, 15)
@@ -270,10 +270,10 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 			if a.diffVisible {
 				target += "/files"
 			}
-			iconButton(c, iconExternal, "Open on GitHub").OnClick(func() { openBrowser(target) })
+			iconButton(c.Key("github"), iconExternal, "Open on GitHub").OnClick(func() { openBrowser(target) })
 		}
 		disabled := loading || (a.activeIssue > 0 && !a.diffVisible && (a.merging() || a.markingReady() || a.closingIssue() || a.closingPR()))
-		iconButton(c, iconRefresh, tip).Disabled(disabled).OnClick(a.refresh)
+		iconButton(c.Key("refresh"), iconRefresh, tip).Disabled(disabled).OnClick(a.refresh)
 	})
 }
 
@@ -286,10 +286,10 @@ func (a *App) diffControls(c *ui.Context) {
 	if anyOpen {
 		svg, tip = iconFold, "Collapse all files"
 	}
-	fold := iconButton(c, svg, tip)
+	fold := iconButton(c.Key("fold"), svg, tip)
 	fold.Disabled(!a.diffLoaded || len(a.diffFiles) == 0).OnClick(func() { a.setAllFolded(anyOpen) })
 	hiding := a.ws.whitespace == 1
-	space := iconButton(c, iconWhitespace, either(hiding, "Show whitespace changes", "Hide whitespace changes")+a.hint("files.whitespace"))
+	space := iconButton(c.Key("whitespace"), iconWhitespace, either(hiding, "Show whitespace changes", "Hide whitespace changes")+a.hint("files.whitespace"))
 	if hiding {
 		space.Background(c.Theme().Accent.Alpha(0.14)).TextColor(c.Theme().Accent)
 	}
@@ -394,11 +394,11 @@ func searchField(c *ui.Context, query *string, placeholder string) (field, input
 	pal := paletteFor(c)
 	accent := c.Theme().Accent
 	field = ui.Row(c).Height(28).Gap(6).Padding(0, 7, 0, 9).Radius(14).AlignItems(ui.Center).
-		Background(pal.searchBG).Cursor(ui.CursorText)
+		Background(pal.searchBG).Cursor(ui.CursorText).Role(ui.RoleSearch)
 	field.Children(func() {
 		ui.Icon(c, iconSearch).Size(13, 13).Shrink(0).TextColor(pal.textMuted)
 		input = ui.TextInputBase(c, query).Grow(1).Shrink(1).MinWidth(0).FontSize(13).TextColor(pal.text).
-			Placeholder(placeholder).FocusRing(false)
+			Placeholder(placeholder).FocusRing(false).Search()
 		changed = input.Changed()
 		if *query == "" {
 			return
