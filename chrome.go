@@ -132,7 +132,7 @@ func tabs(c *ui.Context, group string, selected *int, label string, widths []flo
 	pal := paletteFor(c)
 	const pad, gap = 2, 2
 	seg := ui.SegmentedBase(c.Key("tabs_"+group), selected, len(widths))
-	track := seg.Track.Padding(pad).Gap(gap).Radius(8).Background(pal.segTrack).Label(label)
+	track := seg.Track.Padding(pad).Gap(gap).Radius(8).Label(label)
 	x := float32(pad)
 	for i := range *selected {
 		x += widths[i] + gap
@@ -140,18 +140,17 @@ func tabs(c *ui.Context, group string, selected *int, label string, widths []flo
 	left := float32(math.Round(float64(track.AnimateTo("face", x, snap))))
 	width := float32(math.Round(float64(track.AnimateTo("faceW", widths[*selected], snap))))
 	face, dark := pal.segFace, pal.dark
-	// The face is painted under the segments, so their labels stay on it.
+	// The face is painted under the segments, so their labels stay on it,
+	// raised as the sidebar's chosen row is.
 	track.Draw(func(p *ui.Painter, r ui.Rect) {
 		f := ui.Rect{X: r.X + left, Y: r.Y + pad, W: width, H: r.H - 2*pad}
 		if dark {
-			// Lit at its edge, as the chosen tab and sidebar row are.
-			p.Shadow(f, 6, 0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.3))
-			p.Fill(f, ui.RGBA(255, 255, 255, 0.1), 6)
+			p.Fill(f, ui.RGBA(255, 255, 255, 0.08), 6)
 			p.Fill(ui.Rect{X: f.X + 1, Y: f.Y + 1, W: f.W - 2, H: f.H - 2}, face, 5)
 			return
 		}
-		p.Shadow(f, 6, 0, 0.5, 1.5, 0, ui.RGBA(0, 0, 0, 0.13))
-		p.Shadow(f, 6, 0, 0, 0, 0.5, ui.RGBA(0, 0, 0, 0.05))
+		p.Shadow(f, 6, 0, 0.5, 2, 0, ui.RGBA(0, 0, 0, 0.05))
+		p.Shadow(f, 6, 0, 0, 0, 0.5, ui.RGBA(0, 0, 0, 0.06))
 		p.Fill(f, face, 6)
 	})
 	track.Children(func() {

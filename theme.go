@@ -30,11 +30,7 @@ type palette struct {
 	delText     ui.Color
 	viewed      ui.Color
 	attention   ui.Color
-	// segTrack and segFace are a segmented control's groove and its chosen
-	// segment: a groove darker than the card with a lighter face on it in
-	// the dark, as macOS draws them; a gray groove with a white face in
-	// the light.
-	segTrack ui.Color
+	// segFace is a segmented control's chosen segment.
 	segFace  ui.Color
 	searchBG ui.Color
 }
@@ -56,7 +52,6 @@ var lightPalette = palette{
 	delText:     ui.RGB(184, 49, 47),
 	viewed:      ui.RGB(31, 122, 68),
 	attention:   ui.Hex("#c27b0f"),
-	segTrack:    ui.RGBA(0, 0, 0, 0.055),
 	segFace:     ui.Hex("#ffffff"),
 	searchBG:    ui.RGBA(0, 0, 0, 0.055),
 }
@@ -79,8 +74,7 @@ var darkPalette = palette{
 	delText:     ui.RGB(238, 126, 126),
 	viewed:      ui.RGB(111, 208, 148),
 	attention:   ui.Hex("#f0a33a"),
-	segTrack:    ui.RGBA(0, 0, 0, 0.28),
-	segFace:     ui.Hex("#38383e"),
+	segFace:     ui.RGBA(255, 255, 255, 0.10),
 	searchBG:    ui.RGBA(255, 255, 255, 0.08),
 }
 
