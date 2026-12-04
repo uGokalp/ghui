@@ -162,6 +162,10 @@ type App struct {
 	// recentDiffs are the diffs of pull requests shown last, and
 	// detailScrolls where items were scrolled, for back and forward.
 	recentDiffs   map[int]recentDiff
+	// prefetchedDiffs are diffs loaded before their files were asked for,
+	// and prefetchingDiff the pull request whose diff is loading so.
+	prefetchedDiffs map[int][]editor.FilePatch
+	prefetchingDiff int
 	detailScrolls map[int]ui.ListState
 	// commentKind and commentBody describe the comment being posted.
 	commentKind ItemKind
@@ -620,6 +624,7 @@ func (a *App) openIssue(number int) {
 		a.detailList = s
 	}
 	a.startDetailFetch(false)
+	a.prefetchDiff(a.detail.Issue)
 }
 
 // keepDetailScroll keeps where the item shown is scrolled, for going back
@@ -839,6 +844,7 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.dropDiff()
 	a.reads.cancel()
 	clear(a.recentDiffs)
+	clear(a.prefetchedDiffs)
 	clear(a.detailScrolls)
 	a.repo = repo
 	a.loadedState = ""

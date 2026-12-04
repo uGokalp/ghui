@@ -38,11 +38,11 @@ func (s *readSlot) cancel() {
 
 // tabReads are a tab's read slots.
 type tabReads struct {
-	list, detail, prefetch, diff, reference, mergeInfo, ciCounts, openCounts readSlot
+	list, detail, prefetch, prefetchDiff, diff, reference, mergeInfo, ciCounts, openCounts readSlot
 }
 
 func (r *tabReads) cancel() {
-	for _, s := range []*readSlot{&r.list, &r.detail, &r.prefetch, &r.diff, &r.reference, &r.mergeInfo, &r.ciCounts, &r.openCounts} {
+	for _, s := range []*readSlot{&r.list, &r.detail, &r.prefetch, &r.prefetchDiff, &r.diff, &r.reference, &r.mergeInfo, &r.ciCounts, &r.openCounts} {
 		s.cancel()
 	}
 }

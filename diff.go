@@ -228,6 +228,12 @@ func (a *App) showDiff() {
 		}
 		return
 	}
+	if patches, ok := a.prefetchedDiffs[a.activeIssue]; ok && a.kind == KindPRs {
+		a.startDiffFetch()
+		a.setDiffFiles(patches)
+		a.diffLoaded = true
+		return
+	}
 	a.startDiffFetch()
 }
 
@@ -262,6 +268,9 @@ func (a *App) startDiffFetch() {
 		a.diffChanged()
 	}
 	a.diffFor = a.activeIssue
+	if a.prefetchingDiff == a.activeIssue {
+		a.stopDiffPrefetch()
+	}
 	read, repo, number := a.reads.diff.begin(), a.repo, a.activeIssue
 	a.diffVisible, a.diffLoading, a.diffError = true, true, ""
 	a.spawn(func() {
@@ -285,6 +294,7 @@ func (a *App) startDiffFetch() {
 			a.setDiffFiles(files)
 			a.diffLoaded = true
 			delete(a.recentDiffs, number)
+			delete(a.prefetchedDiffs, number)
 		})
 	})
 }

@@ -100,3 +100,67 @@ func TestPrefetchLandsNothingOnceStopped(t *testing.T) {
 		t.Error("a prefetch landed after an item was opened")
 	}
 }
+
+const prefetchPatch = "diff --git a/a.v b/a.v\n--- a/a.v\n+++ b/a.v\n@@ -1 +1 @@\n-old\n+new\n"
+
+func diffCalls(f *fakeGH) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var numbers []string
+	for _, call := range f.calls {
+		if len(call) > 2 && call[0] == "pr" && call[1] == "diff" {
+			numbers = append(numbers, call[2])
+		}
+	}
+	return numbers
+}
+
+func TestRestingOnAPullRequestLoadsItsFiles(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": prefetchPatch}}
+	f.install(t)
+	a, q := testApp(t, KindPRs)
+	a.issues = []Issue{{Kind: KindPRs, Number: 7, State: "OPEN", ChangedFiles: 1}, {Kind: KindPRs, Number: 8, State: "OPEN", ChangedFiles: maxPrefetchFiles + 1}}
+	at := time.Unix(0, 0)
+	for _, row := range []int{7, 8} {
+		a.startHoverFrame()
+		a.dwell(row, at)
+		at = at.Add(prefetchDwell)
+		a.startHoverFrame()
+		a.dwell(row, at)
+		a.bg.Wait()
+		for _, fn := range q.take() {
+			fn()
+		}
+	}
+	if got := strings.Join(diffCalls(f), ","); got != "7" {
+		t.Fatalf("diffs prefetched: %s", got)
+	}
+
+	a.openIssue(7)
+	a.showDiff()
+	if !a.diffVisible || !a.diffLoaded || len(a.diffFiles) != 1 {
+		t.Fatalf("prefetched files did not show at once: loaded %v, %d files", a.diffLoaded, len(a.diffFiles))
+	}
+	if !a.diffLoading {
+		t.Error("prefetched files were not brought up to date")
+	}
+}
+
+func TestOpeningAPullRequestLoadsItsFilesAhead(t *testing.T) {
+	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": prefetchPatch}}
+	f.install(t)
+	a, q := testApp(t, KindPRs)
+	a.issues = []Issue{{Kind: KindPRs, Number: 7, State: "OPEN", ChangedFiles: 1}}
+	a.openIssue(7)
+	a.bg.Wait()
+	for _, fn := range q.take() {
+		fn()
+	}
+	if got := strings.Join(diffCalls(f), ","); got != "7" {
+		t.Fatalf("diffs prefetched: %s", got)
+	}
+	a.showDiff()
+	if !a.diffLoaded || len(a.diffFiles) != 1 {
+		t.Fatalf("files did not show at once: loaded %v, %d files", a.diffLoaded, len(a.diffFiles))
+	}
+}

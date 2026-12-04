@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // prefetchDwell is how long the pointer rests on a row of the list before
@@ -53,7 +54,65 @@ func (a *App) dwell(number int, now time.Time) time.Duration {
 	}
 	h.fetched = true
 	a.prefetchDetail(number)
+	if i := slices.IndexFunc(a.issues, func(i Issue) bool { return i.Number == number }); i >= 0 {
+		a.prefetchDiff(a.issues[i])
+	}
 	return 0
+}
+
+// maxPrefetchedDiffs bounds the diffs kept before they are asked for, and
+// maxPrefetchFiles the size of one worth loading on the chance.
+const (
+	maxPrefetchedDiffs = 6
+	maxPrefetchFiles   = 100
+)
+
+// prefetchDiff loads a pull request's diff, so that its files show at once.
+// One loads at a time; diffs shown or kept already are left alone.
+func (a *App) prefetchDiff(pr Issue) {
+	number := pr.Number
+	if a.closed || a.kind != KindPRs || pr.Kind != KindPRs || number <= 0 || pr.ChangedFiles > maxPrefetchFiles {
+		return
+	}
+	if number == a.prefetchingDiff || (number == a.diffFor && (a.diffLoaded || a.diffLoading)) {
+		return
+	}
+	if _, ok := a.recentDiffs[number]; ok {
+		return
+	}
+	if _, ok := a.prefetchedDiffs[number]; ok {
+		return
+	}
+	read, repo := a.reads.prefetchDiff.begin(), a.repo
+	a.prefetchingDiff = number
+	a.spawn(func() {
+		text, err := fetchPullRequestDiff(read.ctx, repo, number)
+		var patches []editor.FilePatch
+		if err == nil {
+			patches, err = editor.ParsePatch(text)
+		}
+		if cancelled(read.ctx) {
+			return
+		}
+		a.post(func() {
+			if !a.reads.prefetchDiff.accepts(read) {
+				return
+			}
+			a.prefetchingDiff = 0
+			if err != nil || number == a.diffFor && (a.diffLoaded || a.diffLoading) {
+				return
+			}
+			if a.prefetchedDiffs == nil || len(a.prefetchedDiffs) >= maxPrefetchedDiffs {
+				a.prefetchedDiffs = map[int][]editor.FilePatch{}
+			}
+			a.prefetchedDiffs[number] = patches
+		})
+	})
+}
+
+func (a *App) stopDiffPrefetch() {
+	a.reads.prefetchDiff.cancel()
+	a.prefetchingDiff = 0
 }
 
 // prefetchDetail loads an item's description and first replies into the

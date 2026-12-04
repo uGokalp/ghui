@@ -33,7 +33,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   `App.reads.cancel()` stops every read, as a tab retires or switches repository.
 - `prefetch.go`: a list row the pointer rests on (`prefetchDwell`) loads its
   item into the detail cache, one at a time in the `prefetch` read slot;
-  opening an item, a write or a refresh stops it.
+  opening an item, a write or a refresh stops it. A pull request's diff
+  loads the same way, as it is rested on or opened, in `prefetchDiff`, into
+  `prefetchedDiffs`, so its files show at once and refresh behind.
 - `writes.go`: writes from the app's side: `startWrite` runs one and lands it,
   patching every copy of the item (moving it between Open and Closed by its
   state) and superseding older reads; a write supplies only its `gh` call and
