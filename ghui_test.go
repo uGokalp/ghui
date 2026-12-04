@@ -726,31 +726,58 @@ func TestCommandPalette(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	if !a.pal.open || !tt.HasText("Commands") {
-		t.Fatalf("⌘K did not open the palette: %q", tt.Texts())
+	if !a.pal.Open || !tt.HasText("Keyboard shortcuts") || !tt.HasText("⌘/") {
+		t.Fatalf("⌘K did not open the palette with its commands and keys: %q", tt.Texts())
 	}
 	tt.Type("fix doc")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.pal.open || a.activeIssue != 6 {
-		t.Fatalf("choosing an item: open %v, issue %d", a.pal.open, a.activeIssue)
+	if a.pal.Open || a.activeIssue != 6 {
+		t.Fatalf("choosing an item: open %v, issue %d", a.pal.Open, a.activeIssue)
 	}
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	tt.Key(0, ui.KeyDown)
+	if a.pal.Open || a.activeIssue != 6 {
+		t.Errorf("Escape should close the palette and stay: open %v, issue %d", a.pal.Open, a.activeIssue)
+	}
+	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	tt.Key(0, ui.KeyUp)
+	if err := tt.Click("Settings…"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
-	if a.pal.index != 1 {
-		t.Errorf("the arrows moved to row %d, want 1", a.pal.index)
+	if a.pal.Open || !a.ws.settings.open || a.ws.settings.section != settingsGeneral {
+		t.Fatalf("clicking a command: open %v, settings %v", a.pal.Open, a.ws.settings.open)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.pal.open || a.activeIssue != 6 {
-		t.Errorf("Escape should close the palette and stay: open %v, issue %d", a.pal.open, a.activeIssue)
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	for _, k := range []ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyUp, ui.KeyEnter} {
+		tt.Key(0, k)
+		tt.Frame()
+	}
+	if a.pal.Open || !a.ws.settings.open || a.ws.settings.section != settingsShortcuts {
+		t.Errorf("the arrows should choose the second command, Keyboard shortcuts: open %v, settings %v", a.pal.Open, a.ws.settings.open)
+	}
+}
+
+func TestPaletteOffersATypedRepository(t *testing.T) {
+	(&fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}).install(t)
+	a, _ := testApp(t, KindPRs)
+	tt := ui.NewTester(a.view, 1400, 800)
+	tt.Frame()
+	a.openRepositoryPicker()
+	tt.Frame()
+	tt.Type("someone/elsewhere")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.repo != (Repository{"someone", "elsewhere"}) || a.pal.Open {
+		t.Errorf("Enter should open the typed repository: repo %v, open %v", a.repo, a.pal.Open)
 	}
 }
 
@@ -829,7 +856,7 @@ func TestSwitchRepository(t *testing.T) {
 		fn()
 	}
 	tt.Frame()
-	for _, want := range []string{"Recent", "vlang/ui", "Your repositories", "egoist/mygo", "cli/cli", "open now"} {
+	for _, want := range []string{"Recent", "vlang/ui", "Your repository", "egoist/mygo", "cli/cli", "Recent · open now"} {
 		if !tt.HasText(want) {
 			t.Errorf("no %q in %q", want, tt.Texts())
 		}
@@ -838,16 +865,15 @@ func TestSwitchRepository(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.repo != (Repository{"egoist", "mygo"}) || a.pal.open || a.kind != KindPRs {
-		t.Fatalf("repo %v open %v kind %v", a.repo, a.pal.open, a.kind)
+	if a.repo != (Repository{"egoist", "mygo"}) || a.pal.Open || a.kind != KindPRs {
+		t.Fatalf("repo %v open %v kind %v", a.repo, a.pal.Open, a.kind)
 	}
 	if a.ws.recentRepos[0] != a.repo || len(a.ws.recentRepos) < 3 {
 		t.Errorf("recent = %v", a.ws.recentRepos)
 	}
-	a.togglePalette()
-	a.pal.query = "https://github.com/cli/cli/pull/3"
+	a.openRepositoryPicker()
 	tt.Frame()
-	a.pal.mode = paletteRepositories
+	tt.Type("https://github.com/cli/cli/pull/3")
 	tt.Frame()
 	if !tt.HasText("Open cli/cli") {
 		t.Errorf("a typed URL should offer its repository: %q", tt.Texts())
@@ -893,10 +919,10 @@ func TestWorkspaceTabs(t *testing.T) {
 	if err := tt.Click("New tab (⌘T)"); err != nil {
 		t.Fatal(err)
 	}
-	if !v.pal.open || !v.pal.newTab {
-		t.Fatalf("new tab should open the repository picker: open %v newTab %v", v.pal.open, v.pal.newTab)
+	if !v.pal.Open || !v.pal.newTab {
+		t.Fatalf("new tab should open the repository picker: open %v newTab %v", v.pal.Open, v.pal.newTab)
 	}
-	v.pal.open = false
+	v.pal.Open = false
 	v.switchRepository(Repository{"egoist", "mygo"})
 	if len(w.tabs) != 2 || w.current().repo != (Repository{"egoist", "mygo"}) || v.repo != (Repository{"vlang", "v"}) {
 		t.Fatalf("tabs %v active %d", w.tabs, w.active)

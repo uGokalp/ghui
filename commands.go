@@ -119,13 +119,13 @@ var commands = func() []*command {
 			keys: []Binding{key(cmd, ui.KeyR), key(0, ui.KeyF5)}, run: (*App).refresh},
 		{id: "back", group: groupGeneral, title: "Back", words: "history previous page return swipe", icon: iconBack,
 			keys: []Binding{key(cmd, ui.KeyBracketLeft), key(ui.Alt, ui.KeyLeft), key(0, ui.KeyBack)},
-			when: func(a *App) bool { return a.activeIssue > 0 || a.pal.open || a.openPRVisible || a.canGoBack() }, run: (*App).back},
+			when: func(a *App) bool { return a.activeIssue > 0 || a.pal.Open || a.openPRVisible || a.canGoBack() }, run: (*App).back},
 		{id: "forward", group: groupGeneral, title: "Forward", words: "history next page swipe", icon: iconChevron,
 			keys: []Binding{key(cmd, ui.KeyBracketRight), key(ui.Alt, ui.KeyRight), key(0, ui.KeyForward)},
 			when: (*App).canGoForward, run: (*App).goForward},
 		{id: "close", group: groupGeneral, title: "Close", words: "escape up list conversation", icon: iconX, unlisted: true,
 			keys: []Binding{key(0, ui.KeyEscape)},
-			when: func(a *App) bool { return a.activeIssue > 0 || a.pal.open || a.openPRVisible }, run: (*App).up},
+			when: func(a *App) bool { return a.activeIssue > 0 || a.pal.Open || a.openPRVisible }, run: (*App).up},
 		{id: "find", group: groupGeneral, title: "Find", words: "filter search", icon: iconSearch, keys: []Binding{key(cmd, ui.KeyF)},
 			label: func(a *App) string {
 				if a.diffVisible {

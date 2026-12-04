@@ -30,8 +30,8 @@ func TestRememberedRepositoryShowsFirstInEveryTab(t *testing.T) {
 	items := other.repositoryItems()
 	var recent []string
 	for _, item := range items {
-		if item.group == groupRecent {
-			recent = append(recent, item.title)
+		if strings.HasPrefix(item.Detail, "Recent") {
+			recent = append(recent, item.Title)
 		}
 	}
 	if len(recent) < 2 || recent[0] != "vlang/v" {

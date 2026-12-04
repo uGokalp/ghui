@@ -1194,8 +1194,8 @@ func (a *App) submitOpenPR() {
 // back closes the palette or a dialog, else goes back a page.
 func (a *App) back() {
 	switch {
-	case a.pal.open:
-		a.pal.open = false
+	case a.pal.Open:
+		a.pal.Open = false
 	case a.openPRVisible:
 		a.openPRVisible = false
 	default:
@@ -1207,8 +1207,8 @@ func (a *App) back() {
 // conversation, and from an item to its list.
 func (a *App) up() {
 	switch {
-	case a.pal.open:
-		a.pal.open = false
+	case a.pal.Open:
+		a.pal.Open = false
 	case a.openPRVisible:
 		a.openPRVisible = false
 	case a.diffVisible:
