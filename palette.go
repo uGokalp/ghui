@@ -199,7 +199,15 @@ func (a *App) paletteCommands() []cmdpal.Item {
 	return a.pal.items
 }
 
-func (a *App) paletteView(c *ui.Context) {
+// paletteTheme marks the row chosen with a tint, as the rows of the list
+// are, rather than the accent's solid fill.
+func paletteTheme(c *ui.Context, pal *palette) *ui.Theme {
+	t := *c.Theme()
+	t.Accent, t.AccentText = t.Accent.Alpha(0.14), pal.text
+	return &t
+}
+
+func (a *App) paletteView(c *ui.Context, pal *palette) {
 	a.pal.Width, a.pal.Height = 620, 400
 	switch {
 	case a.pal.mode == paletteRepositories && a.pal.newTab:
@@ -214,9 +222,12 @@ func (a *App) paletteView(c *ui.Context) {
 	if a.pal.Open {
 		items = a.paletteCommands()
 	}
-	if id, chosen := cmdpal.Palette(c, &a.pal.State, items); chosen {
-		if run := a.pal.runs[id]; run != nil {
-			run()
-		}
+	var id string
+	var chosen bool
+	ui.Themed(c, paletteTheme(c, pal)).Width(0).Height(0).Children(func() {
+		id, chosen = cmdpal.Palette(c, &a.pal.State, items)
+	})
+	if run := a.pal.runs[id]; chosen && run != nil {
+		run()
 	}
 }
