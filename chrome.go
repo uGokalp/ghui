@@ -48,44 +48,50 @@ func (a *App) view(c *ui.Context) {
 	row := ui.Row(c).Fill().AlignItems(ui.Stretch).HandleInput(a.swipeInput)
 	backdrop(c, row, pal)
 	row.Children(func() {
-		a.sidebar(c, pal)
-		ui.Column(c).Grow(1).MinWidth(0).Padding(cardGap, cardGap, cardGap, 0).DragWindow().Children(func() {
-			a.tabStrip(c, pal)
-			card := paned(ui.Column(c).Grow(1).MinHeight(0).Radius(cardRadius).Background(pal.card), pal).Clip()
-			card.Children(func() {
-				a.toolbar(c, pal)
-				enter := viewEnter
-				if a.navigated != 0 {
-					// Back slides the page in from the left, forward from the right.
-					enter = ui.ElementTransition{Duration: 180 * time.Millisecond, Enter: &ui.Motion{X: float32(a.navigated) * 36}}
-					a.navigated = 0
-				}
-				swiped := a.swipeShown(c)
-				page := ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
-				if swiped != 0 {
-					page.Translate(-swiped*swipeShift, 0)
-				}
-				page.Children(func() {
-					ui.Column(c.Key(a.screen())).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Transition(enter).Children(func() {
-						switch {
-						case a.activeIssue > 0 && a.diffVisible:
-							a.diffView(c, pal)
-						case a.activeIssue > 0:
-							a.detailView(c)
-						case a.inboxShown:
-							a.inboxView(c, pal)
-						default:
-							a.listView(c, pal)
-						}
-					})
-				})
-				a.swipeArrow(c, pal, swiped)
-			})
-		})
+		ui.Split(c, &a.ws.sidebarWidth, func() { a.sidebar(c, pal) }, func() { a.main(c, pal) }).SplitGap(0).
+			SplitLimits(ui.SplitLimits{FirstMin: sidebarMinWidth, FirstMax: sidebarMaxWidth}).SplitReset(sidebarWidth).Fill()
 	})
 	a.openPRDialog(c)
+	a.ws.renameDialog(c)
 	a.paletteView(c, pal)
 	a.settingsView(c, pal)
+}
+
+// main is the window beside the sidebar: the tabs over the card.
+func (a *App) main(c *ui.Context, pal *palette) {
+	ui.Column(c).Fill().MinWidth(0).Padding(cardGap, cardGap, cardGap, 0).DragWindow().Children(func() {
+		a.tabStrip(c, pal)
+		card := paned(ui.Column(c).Grow(1).MinHeight(0).Radius(cardRadius).Background(pal.card), pal).Clip()
+		card.Children(func() {
+			a.toolbar(c, pal)
+			enter := viewEnter
+			if a.navigated != 0 {
+				// Back slides the page in from the left, forward from the right.
+				enter = ui.ElementTransition{Duration: 180 * time.Millisecond, Enter: &ui.Motion{X: float32(a.navigated) * 36}}
+				a.navigated = 0
+			}
+			swiped := a.swipeShown(c)
+			page := ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
+			if swiped != 0 {
+				page.Translate(-swiped*swipeShift, 0)
+			}
+			page.Children(func() {
+				ui.Column(c.Key(a.screen())).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Transition(enter).Children(func() {
+					switch {
+					case a.activeIssue > 0 && a.diffVisible:
+						a.diffView(c, pal)
+					case a.activeIssue > 0:
+						a.detailView(c)
+					case a.inboxShown:
+						a.inboxView(c, pal)
+					default:
+						a.listView(c, pal)
+					}
+				})
+			})
+			a.swipeArrow(c, pal, swiped)
+		})
+	})
 }
 
 // typing tells whether a text field has the keys, which single-letter

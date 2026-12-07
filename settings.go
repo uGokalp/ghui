@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,13 +91,18 @@ func (w *Workspace) removeKey(cmd *command, slot int) {
 
 // savePreferences keeps the general settings for the next launch, once
 // they change.
+func (w *Workspace) preferences() map[string]string {
+	return map[string]string{"density": strconv.Itoa(w.density), "diff_layout": strconv.Itoa(w.diffLayout),
+		"diff_whitespace": strconv.Itoa(w.whitespace), "guide_agent": w.guideAgent,
+		"short_names": strconv.FormatBool(w.shortNames), "sidebar_width": strconv.Itoa(int(w.sidebarWidth))}
+}
+
 func (w *Workspace) savePreferences() {
-	if w.saved == [3]int{w.density, w.diffLayout, w.whitespace} && w.savedAgent == w.guideAgent {
+	values := w.preferences()
+	if maps.Equal(values, w.saved) {
 		return
 	}
-	w.saved, w.savedAgent = [3]int{w.density, w.diffLayout, w.whitespace}, w.guideAgent
-	values := map[string]string{"density": strconv.Itoa(w.density), "diff_layout": strconv.Itoa(w.diffLayout),
-		"diff_whitespace": strconv.Itoa(w.whitespace), "guide_agent": w.guideAgent}
+	w.saved = values
 	w.prefSaves.run(w, func() error { return storeSettings(values) })
 }
 
@@ -116,7 +122,12 @@ func (w *Workspace) applySettings(saved map[string]string) {
 	if id := saved["guide_agent"]; slices.Contains(guideAgentIDs(), id) {
 		w.guideAgent = id
 	}
-	w.saved, w.savedAgent = [3]int{w.density, w.diffLayout, w.whitespace}, w.guideAgent
+	w.shortNames = saved["short_names"] == "true"
+	if n, err := strconv.Atoi(saved["sidebar_width"]); err == nil {
+		w.sidebarWidth = float32(min(max(n, sidebarMinWidth), sidebarMaxWidth))
+	}
+	w.loadAliases(saved)
+	w.saved = w.preferences()
 }
 
 // ---- The view ----
@@ -359,6 +370,9 @@ func (a *App) generalSettings(c *ui.Context, pal *palette) {
 			settingRow(c, pal, "Guide agent", "The coding agent's CLI that writes guided reviews; Automatic uses the first installed.", true, func() {
 				a.guideAgentControl(c)
 			})
+			settingRow(c, pal, "Short names", "Tabs and favorites drop the start their names share: live-agents-api beside live-agents-web shows …api.", true, func() {
+				a.shortNamesControl(c)
+			})
 			settingRow(c, pal, "Updates", a.ws.versionDetail(), false, func() {
 				a.ws.updateButton(c)
 			})
@@ -394,4 +408,8 @@ func (a *App) guideAgentControl(c *ui.Context) {
 	tabs(c, "guide_agent", &chosen, "Guide agent", widths, names, func(i int) { a.ws.guideAgent = ids[i] }, func(i int, on bool) {
 		tabLabel(c, names[i], on)
 	})
+}
+
+func (a *App) shortNamesControl(c *ui.Context) {
+	ui.Switch(c.Key("set_short_names"), &a.ws.shortNames).Label("Short names")
 }

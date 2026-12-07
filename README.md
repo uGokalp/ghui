@@ -57,7 +57,10 @@ opens that pull request in the running app, as does
 ## What it does
 
 - **Tabs**, one repository each (`⌘T`, `⌘W`, `⇧⌘T`), and starred favorites
-  in the sidebar. `⌘O` switches repository; `⌘K` searches commands, loaded
+  in the sidebar, grouped by owner. Right-click a tab or favorite and choose
+  **Rename…** to give a repository a shorter name; Settings' **Short names**
+  drops the start that names share, so `live-agents-api` beside
+  `live-agents-web` shows as `…api`. Drag the sidebar's edge to widen it. `⌘O` switches repository; `⌘K` searches commands, loaded
   pull requests and issues, and a diff's files. Every shortcut can be changed
   in Settings (`⌘,`).
 - **Lists** as GitHub's: CI state, labels, the author's association, the

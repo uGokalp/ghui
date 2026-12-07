@@ -28,6 +28,10 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 - `main.go`: arguments, `--check`, the menu, the window, deep links (`ghui://`).
   A launch without arguments reopens the last tabs; the first shows
   `welcome.go`'s repository picker, the window's view while it has no tab.
+- `names.go`: what tabs and favorites call a repository: the user's name
+  for it (Rename…, kept in `settings` as `alias:owner/repo`), else its name,
+  less the prefix it shares with its siblings when Short names is on.
+  Names are cut in the middle (`TruncateMiddle`), where such names differ.
 - `update.go`: updates from this repository's GitHub releases: a check at
   launch and on request, and installing the newest `-arm64.dmg` over the
   running bundle (`gh release download`, `hdiutil`, `ditto`), then

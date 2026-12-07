@@ -50,6 +50,7 @@ type paletteKey struct {
 	diffVersion               int
 	issues                    *Issue
 	issueCount                int
+	aliasVersion              int
 	recent, account, favorite *Repository
 	recentCount, accountCount int
 	favoriteCount             int
@@ -116,7 +117,7 @@ func (a *App) currentPaletteBaseKey() paletteKey {
 		activeIssue: a.activeIssue, diffLayout: a.ws.diffLayout, diffVisible: a.diffVisible, diffVersion: a.diffVersion,
 		issues: sliceID(a.issues), issueCount: len(a.issues), recent: sliceID(a.ws.recentRepos), recentCount: len(a.ws.recentRepos),
 		account: sliceID(a.ws.accountRepos), accountCount: len(a.ws.accountRepos),
-		favorite: sliceID(a.ws.favorites), favoriteCount: len(a.ws.favorites), tabs: a.tabsKey()}
+		favorite: sliceID(a.ws.favorites), favoriteCount: len(a.ws.favorites), tabs: a.tabsKey(), aliasVersion: a.ws.aliasVersion}
 }
 
 func (a *App) staticRepositoryItems() []paletteItem {
@@ -137,8 +138,12 @@ func (a *App) staticRepositoryItems() []paletteItem {
 		case a.ws.find(r) >= 0:
 			detail = "open in a tab"
 		}
+		alias := a.ws.alias(r)
+		if alias != "" {
+			detail = strings.TrimSuffix(alias+" · "+detail, " · ")
+		}
 		items = append(items, paletteItem{group: group, icon: iconRepo, title: r.String(), detail: detail,
-			words: r.Owner + " " + r.Name, run: func() { a.switchRepository(r) }})
+			words: r.Owner + " " + r.Name + " " + alias, run: func() { a.switchRepository(r) }})
 	}
 	for _, r := range a.ws.favorites {
 		add(groupFavorite, r)

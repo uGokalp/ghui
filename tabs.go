@@ -44,7 +44,7 @@ type Workspace struct {
 	density, diffLayout int
 	// whitespace is 1 while diffs hide changes of whitespace alone.
 	whitespace int
-	saved      [3]int
+	saved      map[string]string
 	prefSaves  orderedSave
 
 	// favorites are the starred repositories, shared by every tab.
@@ -75,11 +75,21 @@ type Workspace struct {
 	inbox   inboxState
 	welcome welcomeState
 	update  updateState
+
+	// aliases are the names the user gave repositories, by lower name;
+	// shortNames drops the start that tabs' or favorites' names share.
+	aliases    map[string]string
+	aliasSaves orderedSave
+	// aliasVersion counts the changes of aliases, for what caches them.
+	aliasVersion int
+	rename       renameState
+	shortNames   bool
+	// sidebarWidth is the sidebar's, as the user drags its edge.
+	sidebarWidth float32
 	// guides are the pull requests' guides, by guideKey; guideAgent is
 	// the agent writing them, the first installed when empty.
 	guides     map[string]*guideJob
 	guideAgent string
-	savedAgent string
 }
 
 func newWorkspace() *Workspace {
@@ -88,6 +98,7 @@ func newWorkspace() *Workspace {
 		life: life, quitting: quitting,
 		tabSaves: orderedSave{what: "your tabs"}, favoriteSaves: orderedSave{what: "your favorites"},
 		keySaves: orderedSave{what: "your shortcuts"}, prefSaves: orderedSave{what: "your settings"},
+		aliasSaves: orderedSave{what: "your repository names"}, sidebarWidth: sidebarWidth,
 		drafts:  map[string]map[int]string{},
 		keys:    newKeymap(),
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},
@@ -352,11 +363,8 @@ func (a *App) tab(c *ui.Context, pal *palette, tabs ui.TabsParts, i int, t *App,
 				icon, color = iconStarFilled, pal.attention
 			}
 			ui.Icon(c, icon).Size(13, 13).TextColor(color).Shrink(0)
-			ui.Row(c).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, t.repo.Owner+"/").FontSize(12.5).TextColor(pal.textFaint).SingleLine().Shrink(100).MinWidth(0)
-				name := ui.Text(c, t.repo.Name).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				name.TextColor(either(on, pal.text, pal.textMuted))
-			})
+			name := ui.Text(c, w.shortLabel(t.repo, w.tabRepos())).FontSize(12.5).FontWeight(600).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
+			name.TextColor(either(on, pal.text, pal.textMuted))
 		})
 		closeTab := ui.ButtonBase(c).Size(20, 20).Radius(10).Center().Shrink(0).Label("Close tab").Tooltip("Close tab" + a.hint("tab.close"))
 		closeTab.Background(closeTab.AnimateColor("bg", either(closeTab.Hovered(), pal.rowHover, ui.Transparent), quick))

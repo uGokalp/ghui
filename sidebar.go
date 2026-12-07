@@ -11,8 +11,10 @@ import (
 // titleBarHeight is the height of the bars along the top, which centers
 // their controls on the traffic lights of a window with an inset title bar.
 const (
-	titleBarHeight = 60
-	sidebarWidth   = 240
+	titleBarHeight  = 60
+	sidebarWidth    = 240
+	sidebarMinWidth = 180
+	sidebarMaxWidth = 420
 )
 
 const openCountsQuery = `query OpenCounts($owner: String!, $name: String!) {
@@ -61,7 +63,7 @@ func (a *App) startOpenCounts() {
 }
 
 func (a *App) sidebar(c *ui.Context, pal *palette) {
-	ui.Column(c).Width(sidebarWidth).Shrink(0).Children(func() {
+	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Height(titleBarHeight).Shrink(0).DragWindow()
 		if a.activeIssue > 0 && a.diffVisible {
 			a.diffSidebar(c, pal)
@@ -101,8 +103,14 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 		})
 		h.OnClick(a.openRepositoryPicker).Children(func() {
 			ui.Row(c).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(100).MinWidth(0)
-				ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				name := a.ws.alias(a.repo)
+				if name == "" {
+					name = a.repo.Name
+					if a.headerFitsOwner(c) {
+						ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(0)
+					}
+				}
+				ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
 			})
 			ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
 			ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
@@ -115,6 +123,16 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 		}
 		star.OnClick(func() { a.ws.toggleFavorite(a.repo) })
 	})
+}
+
+// headerFitsOwner tells whether the repository's owner and name both fit
+// the header; else it shows the name alone, which tells repositories of
+// one owner apart.
+func (a *App) headerFitsOwner(c *ui.Context) bool {
+	const around = 10*2 + 28 + 2 + rowInset + 8 + 4 + 12
+	owner, _ := c.MeasureText(0, ui.Span{Text: a.repo.Owner + "/", Size: 13, Weight: 500})
+	name, _ := c.MeasureText(0, ui.Span{Text: a.repo.Name, Size: 13, Weight: 600})
+	return owner+name <= a.ws.sidebarWidth-around
 }
 
 // tipBelow is a tooltip under anchor, for controls near the window's top
@@ -177,8 +195,12 @@ func (a *App) navigation(c *ui.Context, pal *palette) {
 				if len(a.ws.favorites) == 0 {
 					ui.Text(c, "Star a repository to keep it here.").FontSize(12).TextColor(pal.textFaint).Padding(2, 0, 0, rowInset)
 				}
-				for _, r := range a.ws.favorites {
-					a.favoriteItem(c, pal, r)
+				for _, group := range favoritesByOwner(a.ws.favorites) {
+					ui.Text(c, group[0].Owner).FontSize(11.5).FontWeight(500).TextColor(pal.textFaint).SingleLine().TruncateMiddle().
+						Padding(6, 10, 2, rowInset)
+					for _, r := range group {
+						a.favoriteItem(c, pal, r, group)
+					}
 				}
 			}).Margin(13, 0, 0, 0)
 		}).Bind(&a.navHandle).Grow(1).MinHeight(0).Padding(0).Gap(3).Background(ui.Transparent).OnChange(func() {
@@ -214,21 +236,25 @@ func (a *App) navItem(c *ui.Context, pal *palette, id string, icon *ui.SVG, labe
 
 // favoriteItem is a starred repository; choosing it shows it in its tab,
 // opening a tab for it if none has it.
-func (a *App) favoriteItem(c *ui.Context, pal *palette, r Repository) {
+func (a *App) favoriteItem(c *ui.Context, pal *palette, r Repository, group []Repository) {
 	w := a.ws
 	here := r.lower() == a.repo.lower()
 	id := "fav:" + r.lower()
-	item := a.navItem(c, pal, id, iconRepo, r.String(), "").Height(30).Gap(8).
+	// The item's own label cuts names at their end, where repositories
+	// that share a prefix differ, so the name is a child cut in its middle,
+	// growing over the empty label.
+	item := a.navItem(c, pal, id, iconRepo, "", "").Height(30).Gap(8).
 		Label("Open " + r.String()).Tooltip(r.String()).FontSize(13).FontWeight(either(here, 600, 500))
 	if !(a.navChoice == id && a.navHandle.Focused(c)) {
 		item.TextColor(either(here, pal.text, pal.textMuted))
 	}
 	item.ContextMenu(func(m *ui.Menu) { a.repositoryMenu(m, r) })
-	if w.find(r) >= 0 && !here {
-		item.Children(func() {
+	item.Children(func() {
+		ui.Text(c, w.shortLabel(r, group)).SingleLine().TruncateMiddle().Grow(1000).Shrink(1).MinWidth(0)
+		if w.find(r) >= 0 && !here {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(pal.textFaint).Shrink(0).Tooltip("Open in a tab")
-		})
-	}
+		}
+	})
 }
 
 func (a *App) chooseNav(id string) {
@@ -298,6 +324,9 @@ func ciChip(c *ui.Context, pal *palette, dot ui.Color, n int, what string) {
 func (a *App) repositoryMenu(m *ui.Menu, r Repository) {
 	if m.Item(either(a.ws.isFavorite(r), "Remove from Favorites", "Add to Favorites")).Chosen() {
 		a.ws.toggleFavorite(r)
+	}
+	if m.Item("Rename…").Chosen() {
+		a.ws.startRename(r)
 	}
 	if m.Item("Copy GitHub URL").Chosen() {
 		a.copyText(r.url())
