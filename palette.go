@@ -350,7 +350,7 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 		run()
 	}
 	ui.DialogBase(c.Key("palette"), &a.pal.open, func(backdrop, panel ui.Element) {
-		overlay := ui.RGBA(10, 10, 30, 0.12)
+		overlay := ui.RGBA(10, 10, 30, 0.22)
 		popover := ui.Hex("#ffffff")
 		if pal.dark {
 			overlay, popover = ui.RGBA(0, 0, 0, 0.35), ui.Hex("#26262b")

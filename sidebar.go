@@ -62,10 +62,7 @@ func (a *App) startOpenCounts() {
 
 func (a *App) sidebar(c *ui.Context, pal *palette) {
 	ui.Column(c).Width(sidebarWidth).Shrink(0).Children(func() {
-		ui.Row(c).Height(titleBarHeight).Shrink(0).Padding(0, 10).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
-			ui.Spacer(c)
-			iconButton(c, iconHash, "Open pull request…"+a.hint("goto")).OnClick(a.showOpenPR)
-		})
+		ui.Row(c).Height(titleBarHeight).Shrink(0).DragWindow()
 		if a.activeIssue > 0 && a.diffVisible {
 			a.diffSidebar(c, pal)
 			return
@@ -99,8 +96,10 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 			}
 		})
 		h.OnClick(a.openRepositoryPicker).Children(func() {
-			ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
-			ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Shrink(0)
+			ui.Row(c).Shrink(1).MinWidth(0).Children(func() {
+				ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Shrink(0)
+			})
 			ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
 			ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
 		})
@@ -256,8 +255,16 @@ func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 				ui.Text(c, either(a.ciCountsError != "", "CI runs unavailable", "Count CI runs")).FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
 				return
 			}
-			ciChip(c, pal, pal.attention, a.ciInProgress, "running")
-			ciChip(c, pal, pal.textFaint, a.ciQueued, "queued")
+			if a.ciInProgress == 0 && a.ciQueued == 0 {
+				ui.Text(c, "No CI runs").FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
+				return
+			}
+			if a.ciInProgress > 0 {
+				ciChip(c, pal, pal.attention, a.ciInProgress, "running")
+			}
+			if a.ciQueued > 0 {
+				ciChip(c, pal, pal.textFaint, a.ciQueued, "queued")
+			}
 		})
 	})
 }
@@ -265,7 +272,7 @@ func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 func ciChip(c *ui.Context, pal *palette, dot ui.Color, n int, what string) {
 	ui.Row(c).Height(24).Padding(0, 7).Gap(5).AlignItems(ui.Center).Label(formatCount(n) + " " + what).Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(dot)
-		ui.Text(c, formatCount(n)).FontSize(12).FontWeight(500).TextColor(pal.textMuted).FontFeatures("tnum")
+		ui.Text(c, formatCount(n)+" "+what).FontSize(12).FontWeight(500).TextColor(pal.textMuted).FontFeatures("tnum")
 	})
 }
 

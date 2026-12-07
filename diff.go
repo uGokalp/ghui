@@ -775,7 +775,7 @@ func (a *App) buildDiffTree() []treeNode {
 				i := d.files[name]
 				full := a.diffFiles[i].name
 				key := "f:" + full
-				nodes = append(nodes, treeNode{key: key, keyAny: key, name: name, tooltip: full, depth: depth, file: i})
+				nodes = append(nodes, treeNode{key: key, keyAny: key, name: name, tooltip: strings.TrimSpace(full + "  " + a.diffFiles[i].statText), depth: depth, file: i})
 				continue
 			}
 			sub, label := d.dirs[name], name
@@ -827,7 +827,7 @@ func (a *App) diffSidebar(c *ui.Context, pal *palette) {
 	a.diffFileList.Label = func(i int) string { return nodes[i].name }
 	ui.List(c.Key("diff_files"), &a.diffFileList, len(nodes), func(row int) {
 		n := nodes[row]
-		item := ui.ButtonBase(c.Key(n.key)).Height(28).Padding(0, 8, 0, 6+float32(n.depth)*14).Gap(6).Radius(6).
+		item := ui.ButtonBase(c.Key(n.key)).Height(28).Padding(0, 8, 0, 6+float32(n.depth)*12).Gap(6).Radius(6).
 			AlignItems(ui.Center).Justify(ui.Start).Label(n.name).Tooltip(n.tooltip)
 		item.Border(1, ui.Transparent)
 		bg := ui.Transparent
@@ -870,10 +870,6 @@ func (a *App) diffSidebar(c *ui.Context, pal *palette) {
 				color = pal.textMuted
 			}
 			ui.Text(c, n.name).FontSize(13).TextColor(color).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if f.statText != "" {
-				ui.Text(c, f.statText).Font(codeFont).FontSize(10).
-					FontWeight(600).TextColor(pal.textFaint).Shrink(0)
-			}
 			letter, lc := statusLetter(f.status)
 			if viewed {
 				ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.viewed).Shrink(0).Tooltip("Viewed")

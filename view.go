@@ -353,7 +353,11 @@ func (a *App) compactBody(c *ui.Context, i Issue, now time.Time) {
 // countColumn is one of a row's columns at the right, of a fixed width so
 // that they line up from row to row. A compact row marks an empty one.
 func countColumn(c *ui.Context, width float32, empty, dash bool, tip string, fill func()) {
-	col := ui.Row(c).Width(width).Height(20).Shrink(0).Gap(4).AlignItems(ui.Center).Justify(ui.Center)
+	alignedColumn(c, width, ui.Center, empty, dash, tip, fill)
+}
+
+func alignedColumn(c *ui.Context, width float32, justify ui.Align, empty, dash bool, tip string, fill func()) {
+	col := ui.Row(c).Width(width).Height(20).Shrink(0).Gap(4).AlignItems(ui.Center).Justify(justify)
 	if empty {
 		col.Children(func() {
 			if dash {
@@ -368,7 +372,7 @@ func countColumn(c *ui.Context, width float32, empty, dash bool, tip string, fil
 func diffColumn(c *ui.Context, i Issue, dash bool) {
 	pal := paletteFor(c)
 	tip := fmt.Sprintf("%d lines added, %d lines removed", i.Additions, i.Deletions)
-	countColumn(c, 96, i.Additions+i.Deletions == 0, dash, tip, func() {
+	alignedColumn(c, 96, ui.End, i.Additions+i.Deletions == 0, dash, tip, func() {
 		ui.Text(c, "+"+strconv.Itoa(i.Additions)).FontSize(12).FontWeight(600).TextColor(pal.addText).FontFeatures("tnum")
 		ui.Text(c, "−"+strconv.Itoa(i.Deletions)).FontSize(12).FontWeight(600).TextColor(pal.delText).FontFeatures("tnum")
 	})
