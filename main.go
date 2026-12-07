@@ -24,10 +24,6 @@ const usage = `Usage: ghui OWNER/REPO|GITHUB_URL [--issues] [--check]
 
 Requires GitHub CLI (gh). Authenticate with gh auth login.`
 
-// defaultRepository is the repository a packaged app opens without
-// arguments, as from Finder; GHUI_REPO overrides it.
-const defaultRepository = "vlang/v"
-
 func main() {
 	args := appArgs(os.Args[1:])
 	if len(args) == 2 && args[0] == "--can-open" {
@@ -45,19 +41,11 @@ func main() {
 	}
 	state, stateErr := loadWorkspaceState()
 	if len(args) == 0 {
-		args = []string{defaultRepository}
-		if tabs := state.tabs; len(tabs) > 0 {
-			t := tabs[min(state.active, len(tabs)-1)]
-			args[0] = t.repo.String()
-			if t.kind == KindIssues {
-				args = append(args, "--issues")
-			}
-		} else if len(state.recent) > 0 {
-			args[0] = state.recent[0].String()
-		}
-		if repo := os.Getenv("GHUI_REPO"); repo != "" {
-			args[0] = repo
-		}
+		args = launchArgs(state, os.Getenv("GHUI_REPO"))
+	}
+	if len(args) == 0 {
+		run(nil, "", state, stateErr)
+		return
 	}
 	if len(args) > 3 || slices.ContainsFunc(args[1:], func(a string) bool { return a != "--check" && a != "--prs" && a != "--issues" }) {
 		fmt.Fprintln(os.Stderr, usage)
@@ -85,7 +73,26 @@ func main() {
 	if slices.Contains(args, "--check") {
 		os.Exit(check(dest))
 	}
-	run(dest, args[0], state, stateErr)
+	run(&dest, args[0], state, stateErr)
+}
+
+// launchArgs are the arguments of a launch without any, as from Finder:
+// GHUI_REPO, else the tab shown when the app last quit, else the last
+// repository opened. None at the first launch, which asks for one.
+func launchArgs(state workspaceState, envRepo string) []string {
+	switch {
+	case envRepo != "":
+		return []string{envRepo}
+	case len(state.tabs) > 0:
+		t := state.tabs[min(state.active, len(state.tabs)-1)]
+		if t.kind == KindIssues {
+			return []string{t.repo.String(), "--issues"}
+		}
+		return []string{t.repo.String()}
+	case len(state.recent) > 0:
+		return []string{state.recent[0].String()}
+	}
+	return nil
 }
 
 // appArgs drops the arguments macOS adds to apps opened from Finder.
@@ -110,7 +117,8 @@ func check(dest GithubDestination) int {
 	return 0
 }
 
-func run(dest GithubDestination, startURL string, state workspaceState, stateErr error) {
+// run opens the window on dest, or on the repository picker without one.
+func run(dest *GithubDestination, startURL string, state workspaceState, stateErr error) {
 	w := newWorkspace()
 	w.restore(state, stateErr)
 	ready := false
@@ -131,7 +139,7 @@ func run(dest GithubDestination, startURL string, state workspaceState, stateErr
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(w.menu())
 		w.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "GitHub · " + dest.Repo.String(),
+			Title:     "ghui",
 			Width:     1440,
 			Height:    860,
 			MinWidth:  720,
@@ -145,11 +153,13 @@ func run(dest GithubDestination, startURL string, state workspaceState, stateErr
 			Content:        ui.View(w.view),
 		})
 		w.startInboxFetch()
-		a := w.show(dest.Repo, dest.Kind)
-		if dest.Number > 0 {
+		switch {
+		case dest == nil:
+			w.loadAccountRepositories()
+		case dest.Number > 0:
 			w.openURL(startURL)
-		} else {
-			a.openDestination(dest)
+		default:
+			w.show(dest.Repo, dest.Kind).openDestination(*dest)
 		}
 		ready = true
 		for _, url := range pending {
