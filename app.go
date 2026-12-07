@@ -879,7 +879,7 @@ func (a *App) changeRepository(repo Repository) bool {
 	a.stopCILoading, a.stopCIMessage = false, ""
 	a.changeState("OPEN")
 	if a.ws.win != nil && a.ws.current() == a {
-		a.ws.win.SetTitle("GitHub · " + repo.String())
+		a.ws.win.SetTitle("ghui · " + repo.String())
 	}
 	clear(a.openCounts)
 	a.startOpenCounts()

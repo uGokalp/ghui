@@ -2,8 +2,8 @@
 
 ghui is a desktop browser for a GitHub repository's issues and pull requests,
 written in Go with [MyGo](https://github.com/egoist/mygo)'s native UI (package
-`ui`, drawn on the GPU, no webview). It is a port of
-[vlang/ghui](https://github.com/vlang/ghui); keep its features and behavior.
+`ui`, drawn on the GPU, no webview), inspired by
+[vlang/ghui](https://github.com/vlang/ghui). MIT licensed.
 All GitHub access goes through the `gh` CLI, never a token of its own.
 
 ## Commands
@@ -13,8 +13,9 @@ just run vlang/v      # run the app on its pull requests (--issues for issues)
 just test             # go vet, mygo vet, go test; views run headless with ui.Tester
 just shots            # PNGs of the list, detail and diff views with live data
 just check vlang/v    # fetch one page without a window
-just app              # Github.app and a .dmg in build/
-just install          # Github.app into ~/Applications, and ~/.local/bin/ghui
+just app              # ghui.app and a .dmg in build/
+just install          # ghui.app into ~/Applications, and ~/.local/bin/ghui
+just release          # a universal .dmg, uploaded as the version's GitHub release
 just trace vlang/v    # run, logging frames over 30 ms to build/frames.log
 just perf 31692       # scroll a large PR's diff headlessly, slowest frames
 ```
@@ -25,6 +26,8 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 ## Layout
 
 - `main.go`: arguments, `--check`, the menu, the window, deep links (`ghui://`).
+  A launch without arguments reopens the last tabs; the first shows
+  `welcome.go`'s repository picker, the window's view while it has no tab.
 - `app.go`: `App`, all state and its transitions (lists, detail, writes,
   references, CI, ChatGPT review). Only the main thread touches it.
 - `issues.go`, `detail.go`: GraphQL queries and decoding, progressive fetches.

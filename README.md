@@ -1,98 +1,111 @@
 # ghui
 
-A desktop GitHub issue and pull request browser written in Go with
-[MyGo](https://github.com/egoist/mygo)'s native UI: no webview, one small
-binary. It is a port of [vlang/ghui](https://github.com/vlang/ghui) with the
-same features. Data comes from the authenticated GitHub CLI, including private
-repositories your account can read.
+A native macOS app for browsing and reviewing a GitHub repository's pull
+requests and issues. Written in Go with [MyGo](https://github.com/egoist/mygo)'s
+UI, drawn on the GPU: no webview, one small binary. Everything goes through
+the [GitHub CLI](https://cli.github.com), so private repositories your
+account can read work too, and ghui never asks for a token.
 
-## Run locally
+Inspired by [vlang/ghui](https://github.com/vlang/ghui), the V desktop client
+for GitHub.
 
-Requires Go 1.27.3+, the [GitHub CLI](https://cli.github.com) and
-[just](https://github.com/casey/just) (`brew install gh just`).
+![Pull requests](docs/list.png)
+
+| Conversation | Files | Dark |
+| --- | --- | --- |
+| ![A pull request's conversation](docs/detail.png) | ![A pull request's diff](docs/diff.png) | ![The dark theme](docs/dark.png) |
+
+## Install
+
+1. Install the GitHub CLI and sign in: `brew install gh && gh auth login`.
+2. Download `ghui-*.dmg` from the
+   [latest release](../../releases/latest), open it and drag **ghui** to
+   Applications.
+3. The app is not notarized, so macOS refuses it the first time. Right-click
+   **ghui** in Applications and choose **Open**, then **Open** again. If macOS
+   only offers **Done**, open **System Settings → Privacy & Security** and
+   click **Open Anyway** next to ghui. After that it opens normally.
+
+The first launch asks for a repository: type `owner/repo` or paste a GitHub
+URL, or pick one of your account's. Later launches reopen your tabs.
+
+To use `ghui` from a terminal too, link it onto your `PATH`:
 
 ```sh
-gh auth login
-just run                                          # vlang/v
-just run owner/repo --prs                         # start with pull requests
-just run https://github.com/vlang/v/pull/42/files # open a PR's diff
-just dev                                          # live reload
-just test                                         # vet and tests, no window needed
-just shots                                        # PNGs of the views in build/shots
-just check owner/repo                             # one page, no window
-just app                                          # Github.app and a .dmg in build/
-just install                                      # copy Github.app to ~/Applications
+ln -s /Applications/ghui.app/Contents/MacOS/ghui /usr/local/bin/ghui
+ghui owner/repo                 # open a repository's pull requests
+ghui owner/repo --issues        # or its issues
+ghui https://github.com/owner/repo/pull/42/files
 ```
 
-Without just, `go run . owner/repo` and `go tool mygo build` do the same.
-
-The packaged app opens `vlang/v` without arguments (`GHUI_REPO=owner/repo`
-overrides it). It registers the `ghui://` scheme: `ghui://github.com/owner/repo/pull/42`
-opens that PR in the running app, as does `open -a Github https://github.com/owner/repo/issues/7`.
-It finds `gh` on the `PATH` or in Homebrew's directories, so it works when
-opened from Finder.
+ghui registers the `ghui://` scheme: `ghui://github.com/owner/repo/pull/42`
+opens that pull request in the running app, as does
+`open -a ghui https://github.com/owner/repo/issues/7`.
 
 ## What it does
 
-- Switch repositories with ⌘O or by clicking the repository's name: recent
-  ones, your account's, or any typed `owner/repo` or GitHub URL. The app
-  reopens the last repository.
-- A sidebar with the repository, **Pull requests** and **Issues** (`⌘1`,
-  `⌘2`) with their open counts, and the repository's running and queued
-  GitHub Actions runs, counted when you click them (or run **Count CI runs**
-  from `⌘K`); right-click to open the Actions page.
-- Pull request rows as GitHub's: CI state by the title, labels, the author's
-  association (Member, Contributor…), the review's verdict, linked issues.
-  A pull request's page lists the checks of its last commit, failing first.
-- A local filter (`⌘F`) on title, `#number` or author, 100 ms after typing
-  stops. Author, label, milestone and assignee filters, and sorting by
-  newest, oldest, recently or least recently updated, and most or least
-  commented, apply to the loaded pages without API calls. **Load more**
-  fetches the next 50. Comfortable and compact rows; check boxes select rows.
-- Lists load progressively, 15 rows first, then the rest of the page. Refresh
-  revalidates every loaded page, so PRs merged further down leave the Open
-  list. The Closed PR list also includes the 50 most recently updated PRs.
-- PR rows show draft, merged and conflict states, `+additions −deletions`,
-  comment counts, and **✓ review passed** when Codex's review bot approved;
-  those that GitHub reports mergeable get a **Squash & merge** button.
-- The detail view renders descriptions and comments as Markdown (tables,
-  task lists, code, images), with emoji reactions whose tooltips name who
-  reacted. `#123` and `owner/repo#123` open inside the app. PRs show
-  conversation comments, review summaries and inline review comments in date
-  order, each paginated on its own. **Comments** jumps to the discussion and
-  **Load more comments** fetches the next 50.
-- Writes with your account: **Close issue**, **Close PR**, **Ready for
-  review**, **Squash merge** (keeps GitHub's default description without
-  `Co-authored-by:` lines, and refuses if the head moved), and comments
-  (`⌘↩` / `Ctrl+Enter`). They continue if you navigate away, and drafts are
-  kept per issue while the app is open.
-- **View diff** shows the PR's files as one scroll of cards, after
-  [godiff](https://github.com/egoist/godiff) and [kero](https://github.com/egoist/kero):
-  sticky file headers with status letters and line counts, unified or split
-  diffs with syntax and word highlighting, **Viewed** check boxes that fold a
-  file (it opens again if it changes), lockfiles, generated, binary and
-  very large files folded at first, and collapse or expand all. The sidebar
-  lists the files with a filter (`⌘F`) and how many were viewed; `J` / `K`
-  go to the next and previous file and `V` marks the current one viewed.
-- **File → Open pull request…** (`⌘G` / `Ctrl+G`) opens any PR by number.
-- Right-click a title for **Copy GitHub URL** and, on PRs, **Review on
-  ChatGPT.com** (`⌘⇧R`): Firefox opens ChatGPT with the review prompt
-  prefilled; the PR is marked, and the action later reopens the chat it found
+- **Tabs**, one repository each (`⌘T`, `⌘W`, `⇧⌘T`), and starred favorites
+  in the sidebar. `⌘O` switches repository; `⌘K` searches commands, loaded
+  pull requests and issues, and a diff's files. Every shortcut can be changed
+  in Settings (`⌘,`).
+- **Lists** as GitHub's: CI state, labels, the author's association, the
+  review's verdict, `+additions −deletions`, linked issues and comments.
+  Filter by title, number or author (`⌘F`), by author, label, milestone and
+  assignee, and sort, all on the loaded pages without more requests.
+  Comfortable and compact rows. Rows show as soon as stored ones load, and
+  GitHub's answer replaces them.
+- **Inbox**: review requests, assignments, mentions and your open pull
+  requests across every repository.
+- **Conversations** in Markdown (tables, task lists, code, images, including
+  a private repository's), reactions, review summaries and inline review
+  comments in order, and the merge box: reviews, checks, conflicts and
+  **Squash and merge**.
+- **Diffs** as one scroll of files with sticky headers: unified or split
+  (`⇧⌘L`), syntax and word highlighting, a file tree with a filter, **Viewed**
+  boxes that fold a file until it changes, generated and lock files folded,
+  whitespace-only changes hidden on request (`⇧⌘W`). `J`/`K` move between
+  files and `V` marks one viewed. Click a line's **+** to comment on it.
+- **Writes** with your account: comment, close, mark ready for review and
+  squash merge. They finish even if you navigate away.
+- **Guided review**: a coding agent you have installed (Claude Code, Codex
+  or Pi) reads the diff and writes a walkthrough of it in chapters, kept per
+  commit. `ghui guide owner/repo#42` prints the brief for an agent you run
+  yourself.
+- **Review on ChatGPT** (`⇧⌘R`, macOS with Firefox): opens ChatGPT in Firefox
+  with a review prompt for the pull request, and later finds that chat again
   in Firefox's history.
-- Issues, descriptions and pagination positions are stored in SQLite (MyGo's
-  SQLite plugin, no cgo), so repeat launches show stored rows before GitHub
-  answers.
+- **✓ review passed** marks pull requests the Codex review bot gave a 👍,
+  its sign that it found no issues.
+- Back and forward (`⌘[`, `⌘]`, the mouse's side buttons, a two-finger
+  swipe), light and dark themes.
 
-Requests time out after 30 seconds and are cancelled when you navigate away.
-A refused localhost proxy connection is retried once directly.
+## Build from source
+
+Requires Go 1.27.3+, [just](https://github.com/casey/just) and
+[zig](https://ziglang.org) (for the SQLite plugin, built without cgo):
+`brew install go just zig gh`.
+
+```sh
+just run owner/repo         # run from source (--issues for issues)
+just test                   # vet and tests; views run headless
+just shots                  # PNGs of the views with live data, in build/shots
+just app                    # ghui.app and a .dmg in build/
+just install                # ghui.app into ~/Applications, ghui into ~/.local/bin
+just release                # a universal .dmg, uploaded as a GitHub release
+```
+
+`AGENTS.md` describes the code, for people and coding agents.
+`third_party/mygo` is MyGo v0.11.1 with a few patches, listed there.
 
 ## Environment
 
-- `GHGUI_DB_PATH` sets the database file; `GHGUI_CACHE_DIR` a directory for
-  it. By default it is `~/Library/Application Support/ghui/ghui.sqlite3` on
-  macOS and `$XDG_DATA_HOME/ghui/ghui.sqlite3` on Linux.
+- `GHUI_REPO=owner/repo` opens that repository when ghui starts without
+  arguments.
+- `GHGUI_DB_PATH` sets the database file, `GHGUI_CACHE_DIR` its directory.
+  By default it is `~/Library/Application Support/ghui/ghui.sqlite3`.
 - `GHGUI_NO_CACHE=1` turns local storage off; `GHGUI_PROFILE=1` prints fetch
   timings.
 
-Refresh is `⌘R` / `F5`; Esc goes back. `AGENTS.md` (also `CLAUDE.md`)
-describes the code for coding agents.
+## License
+
+[MIT](LICENSE)

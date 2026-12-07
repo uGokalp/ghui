@@ -7,7 +7,7 @@ default:
     @just --list
 
 # Run the app, e.g. `just run vlang/v --prs` or `just run https://github.com/vlang/v/pull/42`
-run *args="vlang/v": native
+run *args: native
     go run . "$@"
 
 # Live reload while developing
@@ -38,18 +38,23 @@ check repository=repo: native
 fmt:
     gofmt -w *.go
 
-# Build Github.app and a .dmg in build/
+# Build ghui.app and a .dmg in build/
 app:
     go tool mygo build
 
-# Install Github.app into ~/Applications, and the ghui command into ~/.local/bin
+# Install ghui.app into ~/Applications, and the ghui command into ~/.local/bin
 install: app
     mkdir -p ~/Applications ~/.local/bin
-    rm -rf ~/Applications/Github.app
-    cp -R build/darwin-$(go env GOARCH)/Github.app ~/Applications/
+    rm -rf ~/Applications/ghui.app ~/Applications/Github.app
+    cp -R build/darwin-$(go env GOARCH)/ghui.app ~/Applications/
     @if [ -e ~/.local/bin/ghui ] && [ ! -L ~/.local/bin/ghui ]; then echo "~/.local/bin/ghui exists and is not ghui's link; left as it is"; exit 1; fi
-    ln -sf ~/Applications/Github.app/Contents/MacOS/Github ~/.local/bin/ghui
+    ln -sf ~/Applications/ghui.app/Contents/MacOS/ghui ~/.local/bin/ghui
     @echo "ghui is $(command -v ghui || echo '~/.local/bin/ghui: add ~/.local/bin to PATH')"
+
+# Build a universal ghui.app and upload its .dmg as the GitHub release of mygo.json's version
+release: native
+    go tool mygo build -platform darwin/universal
+    gh release create v$(sed -n 's/.*"version": "\(.*\)".*/\1/p' mygo.json) build/darwin-universal/*.dmg --generate-notes
 
 clean:
     rm -rf build

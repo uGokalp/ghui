@@ -1,5 +1,5 @@
 {
-  "name": "Github",
+  "name": "ghui",
   "identifier": "com.umurgokalp.ghui",
   "version": "0.1.0",
   "urlSchemes": ["ghui"],

@@ -72,7 +72,8 @@ type Workspace struct {
 	// when they could not be.
 	avatars map[string]*ui.Bitmap
 
-	inbox inboxState
+	inbox   inboxState
+	welcome welcomeState
 	// guides are the pull requests' guides, by guideKey; guideAgent is
 	// the agent writing them, the first installed when empty.
 	guides     map[string]*guideJob
@@ -133,7 +134,7 @@ func (w *Workspace) activate(i int) {
 	a.begin()
 	w.rememberRepository(a.repo)
 	if w.win != nil {
-		w.win.SetTitle("GitHub · " + a.repo.String())
+		w.win.SetTitle("ghui · " + a.repo.String())
 	}
 	w.save()
 }
@@ -222,6 +223,11 @@ func (w *Workspace) post(fn func()) {
 
 func (w *Workspace) view(c *ui.Context) {
 	a := w.current()
+	if a == nil {
+		w.welcomeView(c)
+		w.savePreferences()
+		return
+	}
 	// Each tab's elements are its own, so one tab's fields and animations
 	// do not carry into another's.
 	ui.Column(c.Key(a.id)).Fill().AlignItems(ui.Stretch).Children(func() { a.view(c) })
