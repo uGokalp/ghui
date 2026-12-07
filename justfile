@@ -54,7 +54,7 @@ install: app
 # Build ghui.app for Apple silicon and upload its .dmg as the GitHub release of mygo.json's version
 release: native
     go tool mygo build -platform darwin/arm64
-    gh release create v$(sed -n 's/.*"version": "\(.*\)".*/\1/p' mygo.json) build/darwin-arm64/*.dmg --generate-notes
+    gh release create v$(sed -n 's/.*"version": "\(.*\)".*/\1/p' mygo.json) build/darwin-arm64/*.dmg --notes-file docs/release-notes.md --generate-notes
 
 clean:
     rm -rf build

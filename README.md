@@ -23,10 +23,16 @@ Requires a Mac with Apple silicon (M1 or later).
 2. Download `ghui-*.dmg` from the
    [latest release](../../releases/latest), open it and drag **ghui** to
    Applications.
-3. The app is not notarized, so macOS refuses it the first time. Right-click
-   **ghui** in Applications and choose **Open**, then **Open** again. If macOS
-   only offers **Done**, open **System Settings → Privacy & Security** and
-   click **Open Anyway** next to ghui. After that it opens normally.
+3. The app is not notarized, so macOS says it is damaged and offers to move
+   it to the Trash. Click **Cancel**, then clear the download's quarantine
+   and sign the app locally:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/ghui.app && codesign --force --deep --sign - /Applications/ghui.app
+   ```
+
+   After that it opens normally, and later versions install from the app's
+   **Update** button without this step.
 
 ghui checks for a new release at launch; when there is one, **Update** in the
 sidebar (or **ghui → Check for Updates…**, or Settings) downloads it,
