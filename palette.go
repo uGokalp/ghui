@@ -34,6 +34,8 @@ type paletteState struct {
 	// palette builds on every frame of its rows' animations.
 	matchesKey paletteKey
 	matches    []paletteItem
+	baseKey    paletteKey
+	baseItems  []paletteItem
 }
 
 // paletteKey is everything the palette's items are made from.
@@ -92,7 +94,7 @@ type paletteItem struct {
 
 func (a *App) togglePalette() {
 	a.pal.open = !a.pal.open || a.pal.mode != paletteCommands
-	a.pal.mode, a.pal.newTab, a.pal.matches = paletteCommands, false, nil
+	a.pal.mode, a.pal.newTab, a.pal.matches, a.pal.baseItems = paletteCommands, false, nil, nil
 	a.pal.query, a.pal.index, a.pal.reveal = "", 0, true
 }
 
@@ -109,21 +111,28 @@ func typedRepository(query string) (Repository, bool) {
 	return Repository{}, false
 }
 
-func (a *App) repositoryItems() []paletteItem {
-	var items []paletteItem
-	seen := map[string]bool{}
-	if r, ok := typedRepository(a.pal.query); ok {
-		seen[r.lower()] = true
-		items = append(items, paletteItem{group: groupTop, icon: iconRepo, title: "Open " + r.String(), run: func() { a.switchRepository(r) }})
-	}
+func (a *App) currentPaletteBaseKey() paletteKey {
+	return paletteKey{mode: a.pal.mode, repo: a.repo, kind: a.kind, state: a.state,
+		activeIssue: a.activeIssue, diffLayout: a.ws.diffLayout, diffVisible: a.diffVisible, diffVersion: a.diffVersion,
+		issues: sliceID(a.issues), issueCount: len(a.issues), recent: sliceID(a.ws.recentRepos), recentCount: len(a.ws.recentRepos),
+		account: sliceID(a.ws.accountRepos), accountCount: len(a.ws.accountRepos),
+		favorite: sliceID(a.ws.favorites), favoriteCount: len(a.ws.favorites), tabs: a.tabsKey()}
+}
+
+func (a *App) staticRepositoryItems() []paletteItem {
+	total := len(a.ws.favorites) + len(a.ws.recentRepos) + len(a.ws.accountRepos)
+	items := make([]paletteItem, 0, total)
+	seen := make(map[string]bool, total)
+	hereLower := a.repo.lower()
 	add := func(group paletteGroup, r Repository) {
-		if seen[r.lower()] {
+		key := r.lower()
+		if seen[key] {
 			return
 		}
-		seen[r.lower()] = true
+		seen[key] = true
 		detail := ""
 		switch {
-		case r.lower() == a.repo.lower():
+		case key == hereLower:
 			detail = "open now"
 		case a.ws.find(r) >= 0:
 			detail = "open in a tab"
@@ -143,27 +152,23 @@ func (a *App) repositoryItems() []paletteItem {
 	return items
 }
 
-func (a *App) paletteItems() []paletteItem {
-	if a.pal.mode == paletteRepositories {
-		return a.repositoryItems()
+func (a *App) staticCommandItems() []paletteItem {
+	capHint := len(commands) + len(a.issues)
+	if a.diffVisible {
+		capHint += len(a.diffFiles)
 	}
-	var items []paletteItem
-	if n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(a.pal.query), "#")); err == nil && n > 0 {
-		items = append(items, paletteItem{group: groupTop, icon: iconHash, title: fmt.Sprintf("Open #%d", n), detail: a.repo.String(),
-			run: func() { a.openNumber(n) }})
-	}
-	if r, ok := typedRepository(a.pal.query); ok && strings.Contains(a.pal.query, "/") {
-		items = append(items, paletteItem{group: groupTop, icon: iconRepo, title: "Open repository " + r.String(), run: func() { a.switchRepository(r) }})
-	}
+	items := make([]paletteItem, 0, capHint)
 	for _, cmd := range commands {
 		if cmd.unlisted || !cmd.enabled(a) {
 			continue
 		}
+		cmd := cmd
 		items = append(items, paletteItem{group: groupCommand, icon: cmd.icon, title: cmd.titleFor(a), keys: a.keysLabel(cmd),
 			words: cmd.words, run: func() { cmd.run(a) }})
 	}
 	if a.diffVisible {
 		for i, f := range a.diffFiles {
+			i := i
 			dir, name := splitPath(f.name)
 			_, color := statusLetter(f.status)
 			items = append(items, paletteItem{group: groupFile, icon: iconFile, color: color, title: name, detail: dir,
@@ -172,9 +177,78 @@ func (a *App) paletteItems() []paletteItem {
 	}
 	for _, issue := range a.issues {
 		number := issue.Number
+		numStr := strconv.Itoa(number)
 		items = append(items, paletteItem{group: groupItem, icon: statusIcon(issue), color: statusColor(issue),
-			title: issue.Title, detail: fmt.Sprintf("#%d · %s", issue.Number, authorName(issue.Author)),
-			words: strconv.Itoa(issue.Number) + " " + issue.Author, run: func() { a.openIssue(number) }})
+			title: issue.Title, detail: "#" + numStr + " · " + authorName(issue.Author),
+			words: numStr + " " + issue.Author, run: func() { a.openIssue(number) }})
+	}
+	return items
+}
+
+func (a *App) cachedStaticPaletteItems() []paletteItem {
+	baseKey := a.currentPaletteBaseKey()
+	if a.pal.baseItems != nil && a.pal.baseKey == baseKey {
+		return a.pal.baseItems
+	}
+	var base []paletteItem
+	if a.pal.mode == paletteRepositories {
+		base = a.staticRepositoryItems()
+	} else {
+		base = a.staticCommandItems()
+	}
+	a.pal.baseKey, a.pal.baseItems = baseKey, base
+	return base
+}
+
+func (a *App) repositoryItems() []paletteItem {
+	base := a.staticRepositoryItems()
+	r, ok := typedRepository(a.pal.query)
+	if !ok {
+		return base
+	}
+	topKey := r.lower()
+	items := make([]paletteItem, 0, len(base)+1)
+	items = append(items, paletteItem{group: groupTop, icon: iconRepo, title: "Open " + r.String(), run: func() { a.switchRepository(r) }})
+	for _, it := range base {
+		if !strings.EqualFold(it.title, topKey) {
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+func (a *App) topPaletteItems(query string) ([]paletteItem, string) {
+	if a.pal.mode == paletteRepositories {
+		if r, ok := typedRepository(query); ok {
+			return []paletteItem{{group: groupTop, icon: iconRepo, title: "Open " + r.String(), run: func() { a.switchRepository(r) }}}, r.lower()
+		}
+		return nil, ""
+	}
+	var tops []paletteItem
+	if n, err := strconv.Atoi(strings.TrimPrefix(query, "#")); err == nil && n > 0 {
+		tops = append(tops, paletteItem{group: groupTop, icon: iconHash, title: "Open #" + strconv.Itoa(n), detail: a.repo.String(),
+			run: func() { a.openNumber(n) }})
+	}
+	if r, ok := typedRepository(query); ok && strings.Contains(query, "/") {
+		tops = append(tops, paletteItem{group: groupTop, icon: iconRepo, title: "Open repository " + r.String(), run: func() { a.switchRepository(r) }})
+	}
+	return tops, ""
+}
+
+func (a *App) paletteItems() []paletteItem {
+	query := strings.TrimSpace(a.pal.query)
+	base := a.cachedStaticPaletteItems()
+	tops, skipRepo := a.topPaletteItems(query)
+	if len(tops) == 0 {
+		return base
+	}
+	items := make([]paletteItem, 0, len(tops)+len(base))
+	items = append(items, tops...)
+	for _, it := range base {
+		if skipRepo != "" && strings.EqualFold(it.title, skipRepo) {
+			continue
+		}
+		items = append(items, it)
 	}
 	return items
 }
@@ -200,11 +274,8 @@ func (a *App) openNumber(n int) {
 // paletteMaxMatches; with no query, the commands, then the first files and
 // loaded items.
 func (a *App) paletteMatches() []paletteItem {
-	key := paletteKey{mode: a.pal.mode, query: a.pal.query, repo: a.repo, kind: a.kind, state: a.state,
-		activeIssue: a.activeIssue, diffLayout: a.ws.diffLayout, diffVisible: a.diffVisible, diffVersion: a.diffVersion,
-		issues: sliceID(a.issues), issueCount: len(a.issues), recent: sliceID(a.ws.recentRepos), recentCount: len(a.ws.recentRepos),
-		account: sliceID(a.ws.accountRepos), accountCount: len(a.ws.accountRepos),
-		favorite: sliceID(a.ws.favorites), favoriteCount: len(a.ws.favorites), tabs: a.tabsKey()}
+	key := a.currentPaletteBaseKey()
+	key.query = a.pal.query
 	if a.pal.matches != nil && a.pal.matchesKey == key {
 		return a.pal.matches
 	}
@@ -214,33 +285,54 @@ func (a *App) paletteMatches() []paletteItem {
 
 func (a *App) scorePalette() []paletteItem {
 	query := strings.TrimSpace(a.pal.query)
-	items := []paletteItem{}
-	shown := map[paletteGroup]int{}
-	for _, it := range a.paletteItems() {
-		score := fuzzy(query, it.title+" "+it.detail)
-		score = max(score, keywords(query, it.words))
-		if t := fuzzy(query, it.title); t >= 0 {
-			score = max(score, t+50)
+	base := a.cachedStaticPaletteItems()
+	if query == "" {
+		items := make([]paletteItem, 0, min(len(base), len(commands)+2*paletteShownItems))
+		var shownItems, shownFiles int
+		for _, it := range base {
+			switch it.group {
+			case groupItem:
+				if shownItems >= paletteShownItems {
+					continue
+				}
+				shownItems++
+			case groupFile:
+				if shownFiles >= paletteShownItems {
+					continue
+				}
+				shownFiles++
+			}
+			it.score = 0
+			items = append(items, it)
 		}
-		if it.group == groupTop {
-			score = math.MaxInt32
+		return items
+	}
+	tops, skipRepo := a.topPaletteItems(query)
+	items := make([]paletteItem, 0, min(len(base)+len(tops), 128))
+	for _, it := range tops {
+		it.score = math.MaxInt32
+		items = append(items, it)
+	}
+	qLower := strings.ToLower(query)
+	terms := strings.Fields(qLower)
+	qASCII := isASCII(qLower)
+	for _, it := range base {
+		if skipRepo != "" && strings.EqualFold(it.title, skipRepo) {
+			continue
+		}
+		score := fuzzyPairLower(qLower, qASCII, it.title, it.detail)
+		score = max(score, keywordsLower(terms, qASCII, it.words))
+		if t := fuzzySingleLower(qLower, qASCII, it.title); t >= 0 {
+			score = max(score, t+50)
 		}
 		if score < 0 {
 			continue
 		}
-		if query == "" && (it.group == groupItem || it.group == groupFile) {
-			if shown[it.group] >= paletteShownItems {
-				continue
-			}
-			shown[it.group]++
-		}
 		it.score = score
 		items = append(items, it)
 	}
-	if query != "" {
-		slices.SortStableFunc(items, func(x, y paletteItem) int { return y.score - x.score })
-		items = items[:min(len(items), paletteMaxMatches)]
-	}
+	slices.SortStableFunc(items, func(x, y paletteItem) int { return y.score - x.score })
+	items = items[:min(len(items), paletteMaxMatches)]
 	return items
 }
 
@@ -349,13 +441,97 @@ func (a *App) paletteView(c *ui.Context, pal *palette) {
 	})
 }
 
-// fuzzy scores how well query's letters appear in s in order, more for
-// runs and starts of words; -1 when they do not.
-func fuzzy(query, s string) int {
-	if query == "" {
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func fuzzySingleLower(qLower string, qASCII bool, s string) int {
+	if qLower == "" {
 		return 0
 	}
-	q := []rune(strings.ToLower(query))
+	if !qASCII || !isASCII(s) {
+		return fuzzyRunes(qLower, s)
+	}
+	score, qi, run := 0, 0, 0
+	qn, sn := len(qLower), len(s)
+	for i := 0; i < sn && qi < qn; i++ {
+		for qi < qn && qLower[qi] == ' ' {
+			qi++
+		}
+		if qi == qn {
+			break
+		}
+		if asciiLower(s[i]) == qLower[qi] {
+			bonus := 1
+			if i == 0 || !isASCIIAlphaNum(s[i-1]) {
+				bonus += 6
+			}
+			run++
+			score += bonus + run*2
+			qi++
+		} else {
+			run = 0
+		}
+	}
+	for qi < qn && qLower[qi] == ' ' {
+		qi++
+	}
+	if qi < qn {
+		return -1
+	}
+	return score*10 - sn
+}
+
+// fuzzyPairLower scores qLower against a + " " + b without concatenating them.
+func fuzzyPairLower(qLower string, qASCII bool, a, b string) int {
+	if qLower == "" {
+		return 0
+	}
+	if !qASCII || !isASCII(a) || !isASCII(b) {
+		return fuzzyRunes(qLower, a+" "+b)
+	}
+	score, qi, run := 0, 0, 0
+	qn, an, bn := len(qLower), len(a), len(b)
+	totalLen := an + 1 + bn
+	at := func(i int) byte {
+		if i < an {
+			return a[i]
+		}
+		if i == an {
+			return ' '
+		}
+		return b[i-an-1]
+	}
+	for i := 0; i < totalLen && qi < qn; i++ {
+		for qi < qn && qLower[qi] == ' ' {
+			qi++
+		}
+		if qi == qn {
+			break
+		}
+		if asciiLower(at(i)) == qLower[qi] {
+			bonus := 1
+			if i == 0 || !isASCIIAlphaNum(at(i-1)) {
+				bonus += 6
+			}
+			run++
+			score += bonus + run*2
+			qi++
+		} else {
+			run = 0
+		}
+	}
+	for qi < qn && qLower[qi] == ' ' {
+		qi++
+	}
+	if qi < qn {
+		return -1
+	}
+	return score*10 - totalLen
+}
+
+func fuzzyRunes(qLower, s string) int {
+	q := []rune(qLower)
 	r := []rune(strings.ToLower(s))
 	score, qi, run := 0, 0, 0
 	for i := 0; i < len(r) && qi < len(q); i++ {
@@ -377,25 +553,76 @@ func fuzzy(query, s string) int {
 			run = 0
 		}
 	}
+	for qi < len(q) && q[qi] == ' ' {
+		qi++
+	}
 	if qi < len(q) {
 		return -1
 	}
 	return score*10 - len(r)
 }
 
-// keywords scores how well query finds words: each of its terms the start
-// of one.
-func keywords(query, words string) int {
-	terms := strings.Fields(strings.ToLower(query))
-	if len(terms) == 0 {
+// fuzzy scores how well query's letters appear in s in order, more for
+// runs and starts of words; -1 when they do not.
+func fuzzy(query, s string) int {
+	if query == "" {
+		return 0
+	}
+	qLower := strings.ToLower(query)
+	return fuzzySingleLower(qLower, isASCII(qLower), s)
+}
+
+func hasPrefixFoldASCII(word, lowerTerm string) bool {
+	if len(word) < len(lowerTerm) {
+		return false
+	}
+	for i := 0; i < len(lowerTerm); i++ {
+		if asciiLower(word[i]) != lowerTerm[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func keywordsLower(terms []string, qASCII bool, words string) int {
+	if len(terms) == 0 || words == "" {
 		return -1
 	}
+	if !qASCII || !isASCII(words) {
+		score := 0
+		wFields := strings.Fields(strings.ToLower(words))
+		for _, t := range terms {
+			best := -1
+			for _, w := range wFields {
+				if strings.HasPrefix(w, t) {
+					best = max(best, fuzzyRunes(t, w))
+				}
+			}
+			if best < 0 {
+				return -1
+			}
+			score += best
+		}
+		return score
+	}
 	score := 0
+	wn := len(words)
 	for _, t := range terms {
 		best := -1
-		for _, w := range strings.Fields(strings.ToLower(words)) {
-			if strings.HasPrefix(w, t) {
-				best = max(best, fuzzy(t, w))
+		for i := 0; i < wn; {
+			for i < wn && isASCIISpace(words[i]) {
+				i++
+			}
+			start := i
+			for i < wn && !isASCIISpace(words[i]) {
+				i++
+			}
+			if start == i {
+				break
+			}
+			w := words[start:i]
+			if hasPrefixFoldASCII(w, t) {
+				best = max(best, fuzzySingleLower(t, true, w))
 			}
 		}
 		if best < 0 {
@@ -404,4 +631,11 @@ func keywords(query, words string) int {
 		score += best
 	}
 	return score
+}
+
+// keywords scores how well query finds words: each of its terms the start
+// of one.
+func keywords(query, words string) int {
+	qLower := strings.ToLower(query)
+	return keywordsLower(strings.Fields(qLower), isASCII(qLower), words)
 }

@@ -63,14 +63,32 @@ func statusIcon(i Issue) *ui.SVG {
 	return iconPROpen
 }
 
+func hexDigit(b byte) (uint8, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	}
+	return 0, false
+}
+
 func labelColor(color string) ui.Color {
 	if len(color) != 6 {
 		return gray
 	}
-	if _, err := strconv.ParseUint(color, 16, 32); err != nil {
+	r1, ok1 := hexDigit(color[0])
+	r2, ok2 := hexDigit(color[1])
+	g1, ok3 := hexDigit(color[2])
+	g2, ok4 := hexDigit(color[3])
+	b1, ok5 := hexDigit(color[4])
+	b2, ok6 := hexDigit(color[5])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
 		return gray
 	}
-	return ui.Hex("#" + color)
+	return ui.RGB(r1<<4|r2, g1<<4|g2, b1<<4|b2)
 }
 
 func (a *App) listView(c *ui.Context, pal *palette) {
@@ -148,7 +166,7 @@ func (a *App) listHeader(c *ui.Context, pal *palette, visible []Issue) {
 func (a *App) issueList(c *ui.Context, visible []Issue) {
 	t := c.Theme()
 	state := a.listState()
-	state.Key = func(i int) any { return visible[i].Number }
+	state.Key = func(i int) any { return boxedInt(visible[i].Number) }
 	state.SelectionColor = paletteFor(c).rowHover
 	now := time.Now()
 	// Inset by the card's hairline, which the rows' opaque backgrounds
@@ -204,8 +222,8 @@ func (a *App) metaText(i Issue, now time.Time) string {
 }
 
 func (a *App) titleMenu(i Issue) func(m *ui.Menu) {
-	target := i.githubURL(a.repo)
 	return func(m *ui.Menu) {
+		target := i.githubURL(a.repo)
 		if m.Item("Copy GitHub URL").Chosen() {
 			a.copyText(target)
 		}

@@ -12,10 +12,7 @@ import (
 	"time"
 )
 
-const (
-	firstCommentBatch = 10
-	nextCommentBatch  = 20
-)
+const firstCommentBatch = 10
 
 const issueCommentFields = `id body createdAt url ` + authorFields + ` ` + reactionGroupFields
 
@@ -541,6 +538,9 @@ func fetchDetail(r DetailRequest, emit func(DetailResult)) {
 		if issue, ok := readIssueBody(r); ok && !cancelled(r.read.ctx) {
 			emit(DetailResult{Request: r, Part: PartBody, Detail: IssueDetail{Issue: issue}, Cached: true, Done: true})
 		}
+		if discussion, ok := readDiscussion(r); ok && !cancelled(r.read.ctx) {
+			emit(DetailResult{Request: r, Part: PartComments, Detail: discussion, Cached: true})
+		}
 		body.Go(func() { fetchBody(r, emit) })
 	}
 	fetchCommentPages(r, emit)
@@ -577,7 +577,8 @@ func fetchCommentPages(r DetailRequest, emit func(DetailResult)) {
 		}
 		limit := firstCommentBatch
 		if remaining != pageSize {
-			limit = min(nextCommentBatch, remaining)
+			// Everything after the first replies comes in one request.
+			limit = remaining
 		}
 		batch := r
 		batch.Cursor, batch.Limit = cursor, limit
@@ -598,7 +599,13 @@ func fetchCommentPages(r DetailRequest, emit func(DetailResult)) {
 		loaded.Comments = comments
 		remaining -= page.SourceCount
 		done := remaining <= 0 || !page.HasNext || page.SourceCount == 0 || page.Cursor == cursor
-		emit(DetailResult{Request: r, Part: PartComments, Detail: loaded, Done: done})
+		storageError := ""
+		if done && !r.Append {
+			if err := storeDiscussion(r, loaded); err != nil {
+				storageError = err.Error()
+			}
+		}
+		emit(DetailResult{Request: r, Part: PartComments, Detail: loaded, StorageError: storageError, Done: done})
 		if done {
 			return
 		}

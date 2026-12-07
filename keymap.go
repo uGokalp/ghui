@@ -12,10 +12,12 @@ type keymap struct {
 	overrides map[string][]Binding
 	// menu is the command the menu bar gives each key it holds.
 	menu map[Binding]string
+	// hints caches each command's tooltip suffix (" (⌘R)").
+	hints map[string]string
 }
 
 func newKeymap() keymap {
-	return keymap{overrides: map[string][]Binding{}, menu: map[Binding]string{}}
+	return keymap{overrides: map[string][]Binding{}, menu: map[Binding]string{}, hints: map[string]string{}}
 }
 
 func (k *keymap) of(cmd *command) []Binding {
@@ -23,6 +25,29 @@ func (k *keymap) of(cmd *command) []Binding {
 		return keys
 	}
 	return cmd.keys
+}
+
+func (k *keymap) hint(id string) string {
+	if k.hints != nil {
+		if h, ok := k.hints[id]; ok {
+			return h
+		}
+	}
+	cmd := commandByID(id)
+	if cmd == nil {
+		return ""
+	}
+	h := ""
+	if keys := k.of(cmd); len(keys) > 0 {
+		if label := keys[0].Label(); label != "" {
+			h = " (" + label + ")"
+		}
+	}
+	if k.hints == nil {
+		k.hints = map[string]string{}
+	}
+	k.hints[id] = h
+	return h
 }
 
 func (k *keymap) customized(cmd *command) bool {
@@ -37,9 +62,13 @@ func (k *keymap) set(cmd *command, keys []Binding) {
 	} else {
 		k.overrides[cmd.id] = keys
 	}
+	clear(k.hints)
 }
 
-func (k *keymap) reset() { clear(k.overrides) }
+func (k *keymap) reset() {
+	clear(k.overrides)
+	clear(k.hints)
+}
 
 // conflicts are the commands that b already runs where cmd could run.
 func (k *keymap) conflicts(cmd *command, b Binding) []*command {
@@ -112,6 +141,7 @@ func (k *keymap) load(saved string) {
 		}
 		k.overrides[id] = keys
 	}
+	clear(k.hints)
 }
 
 // giveMenu gives each of the menu's commands the first of its keys a menu
@@ -151,22 +181,26 @@ func (k *keymap) command(b Binding, enabled func(*command) bool) *command {
 }
 
 type keyUse struct {
-	cmd *command
-	key Binding
+	index int
+	cmd   *command
+	key   Binding
 }
 
 // listening are the keys the views run commands by: those of the commands
 // enabled, but not those the menu holds, as it runs them, nor, while
 // typing, those the text field takes.
 func (k *keymap) listening(enabled func(*command) bool, typing bool) []keyUse {
-	var uses []keyUse
-	for _, cmd := range commands {
+	return k.listeningInto(nil, enabled, typing)
+}
+
+func (k *keymap) listeningInto(uses []keyUse, enabled func(*command) bool, typing bool) []keyUse {
+	for i, cmd := range commands {
 		if !enabled(cmd) {
 			continue
 		}
 		for _, b := range k.of(cmd) {
 			if _, held := k.menu[b]; !held && (!typing || b.whileTyping()) {
-				uses = append(uses, keyUse{cmd, b})
+				uses = append(uses, keyUse{i, cmd, b})
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,15 @@ import (
 type patchLines struct{ old, new []int }
 
 func linesOf(p editor.FilePatch) patchLines {
-	var pl patchLines
+	oldCap, newCap := 0, 0
+	for _, h := range p.Hunks {
+		oldCap += h.OldLines
+		newCap += h.NewLines
+	}
+	pl := patchLines{
+		old: make([]int, 0, oldCap),
+		new: make([]int, 0, newCap),
+	}
 	for _, h := range p.Hunks {
 		o, n := h.OldStart, h.NewStart
 		for _, l := range h.Lines {
@@ -54,12 +63,11 @@ func (pl patchLines) fileLine(s editor.DiffSide, line int) int {
 // viewerLine is the viewer's line showing the file's line of a side, -1 if
 // the patch leaves it out.
 func (pl patchLines) viewerLine(s editor.DiffSide, line int) int {
-	for i, l := range pl.side(s) {
-		if l == line {
-			return i
-		}
+	idx, ok := slices.BinarySearch(pl.side(s), line)
+	if !ok {
+		return -1
 	}
-	return -1
+	return idx
 }
 
 // lineDraft is a comment being written on a line of a file's diff.
@@ -96,7 +104,7 @@ func (a *App) startLineComment(f *diffFile) {
 		return
 	}
 	d := *a.lineDraft
-	line := f.lines.fileLine(d.side, d.line)
+	line := f.patchLines().fileLine(d.side, d.line)
 	if line == 0 {
 		a.lineCommentOp.errors[a.activeIssue] = "That line is not in this pull request's diff."
 		return
@@ -165,30 +173,86 @@ func decodeLineComment(source string) (Comment, error) {
 		Kind: CommentInline, Path: r.Path, Line: r.Line, OldSide: r.Side == "LEFT", URL: r.HTMLURL}, nil
 }
 
+type inlineCommentIndex struct {
+	commentsID  *Comment
+	commentsLen int
+	byPath      map[string][]int
+	byID        map[string]int
+}
+
+func (a *App) inlineIndex() *inlineCommentIndex {
+	idx := &a.inlineIdx
+	id, n := sliceID(a.detail.Comments), len(a.detail.Comments)
+	if idx.commentsID == id && idx.commentsLen == n && (n == 0 || idx.byPath != nil) {
+		return idx
+	}
+	byPath := map[string][]int{}
+	byID := map[string]int{}
+	for i, cm := range a.detail.Comments {
+		if cm.Kind != CommentInline || cm.Outdated {
+			continue
+		}
+		byPath[cm.Path] = append(byPath[cm.Path], i)
+		byID[cm.ID] = i
+	}
+	*idx = inlineCommentIndex{commentsID: id, commentsLen: n, byPath: byPath, byID: byID}
+	return idx
+}
+
 // lineAnnotations are the comments on a file's lines the diff shows, and
 // the one being written, each as high as its text wraps to at width.
 func (a *App) lineAnnotations(c *ui.Context, f *diffFile, width float32) []editor.DiffAnnotation {
-	var out []editor.DiffAnnotation
-	pl := f.lines
-	textWidth := max(width-lineCommentInset, 200)
-	for _, cm := range a.detail.Comments {
-		if cm.Kind != CommentInline || cm.Path != f.name || cm.Outdated {
-			continue
-		}
-		side := either(cm.OldSide, editor.DiffOld, editor.DiffNew)
-		line := pl.viewerLine(side, cm.Line)
-		if line < 0 {
-			continue
-		}
-		_, h := c.MeasureText(textWidth, ui.Span{Text: cm.Body, Size: lineCommentFont})
-		out = append(out, editor.DiffAnnotation{Side: side, Line: line, Height: h + 70, Key: cm.ID})
+	idx := a.inlineIndex()
+	indices := idx.byPath[f.name]
+	d := a.lineDraft
+	hasDraft := d != nil && d.view == f.view
+	if len(indices) == 0 && !hasDraft {
+		return nil
 	}
-	if d := a.lineDraft; d != nil && d.view == f.view {
+	textWidth := max(width-lineCommentInset, 200)
+	draftErr := hasDraft && a.lineCommentOp.errors[a.activeIssue] != ""
+	var draftSide editor.DiffSide
+	var draftLine int
+	if hasDraft {
+		draftSide, draftLine = d.side, d.line
+	}
+	ac := &f.annCache
+	if ac.valid && ac.commentsID == idx.commentsID && ac.commentsLen == idx.commentsLen &&
+		ac.width == textWidth && ac.hasDraft == hasDraft && ac.draftSide == draftSide &&
+		ac.draftLine == draftLine && ac.draftErr == draftErr {
+		return ac.out
+	}
+	out := ac.out[:0]
+	if len(indices) > 0 {
+		pl := f.patchLines()
+		for _, ci := range indices {
+			cm := a.detail.Comments[ci]
+			side := either(cm.OldSide, editor.DiffOld, editor.DiffNew)
+			line := pl.viewerLine(side, cm.Line)
+			if line < 0 {
+				continue
+			}
+			_, h := c.MeasureText(textWidth, ui.Span{Text: cm.Body, Size: lineCommentFont})
+			out = append(out, editor.DiffAnnotation{Side: side, Line: line, Height: h + 70, Key: cm.ID})
+		}
+	}
+	if hasDraft {
 		height := float32(lineDraftHeight)
-		if a.lineCommentOp.errors[a.activeIssue] != "" {
+		if draftErr {
 			height += 44
 		}
-		out = append(out, editor.DiffAnnotation{Side: d.side, Line: d.line, Height: height, Key: lineDraftKey})
+		out = append(out, editor.DiffAnnotation{Side: draftSide, Line: draftLine, Height: height, Key: lineDraftKey})
+	}
+	*ac = diffAnnotationCache{
+		commentsID:  idx.commentsID,
+		commentsLen: idx.commentsLen,
+		width:       textWidth,
+		hasDraft:    hasDraft,
+		draftSide:   draftSide,
+		draftLine:   draftLine,
+		draftErr:    draftErr,
+		valid:       true,
+		out:         out,
 	}
 	return out
 }
@@ -209,6 +273,12 @@ func (a *App) lineAnnotation(c *ui.Context, f *diffFile, an editor.DiffAnnotatio
 			return
 		}
 		id, _ := an.Key.(string)
+		idx := a.inlineIndex()
+		if ci, ok := idx.byID[id]; ok && ci < len(a.detail.Comments) {
+			cm := a.detail.Comments[ci]
+			card.Children(func() { a.lineCommentCard(c, cm) })
+			return
+		}
 		for _, cm := range a.detail.Comments {
 			if cm.ID == id {
 				card.Children(func() { a.lineCommentCard(c, cm) })
@@ -240,7 +310,7 @@ func (a *App) lineDraftForm(c *ui.Context, f *diffFile) {
 	pal := paletteFor(c)
 	d := a.lineDraft
 	posting := a.lineCommentOp.loading
-	line := f.lines.fileLine(d.side, d.line)
+	line := f.patchLines().fileLine(d.side, d.line)
 	ui.Text(c, fmt.Sprintf("Comment on line %s%d", either(d.side == editor.DiffOld, "L", "R"), line)).FontSize(12.5).FontWeight(600).TextColor(pal.textMuted)
 	ui.TextArea(c.Key("line_draft"), &d.text).FontSize(14).Lines(3, 3).Disabled(posting).Label("Line comment").
 		Placeholder("Leave a comment on this line").Bind(&a.lineDraftHandle).OnTextKey(func(k ui.TextKey) bool {

@@ -78,10 +78,10 @@ func TestKeymapMenuHoldsEachKeyOnce(t *testing.T) {
 			t.Errorf("the views should leave %v to the menu", use.key.Label())
 		}
 	}
-	if !slices.Contains(k.listening(everywhere, false), keyUse{newTab, key(0, ui.KeyN)}) {
+	if !slices.Contains(k.listening(everywhere, false), keyUse{index: slices.Index(commands, newTab), cmd: newTab, key: key(0, ui.KeyN)}) {
 		t.Error("a key the menu cannot show should be the views'")
 	}
-	if slices.Contains(k.listening(everywhere, true), keyUse{newTab, key(0, ui.KeyN)}) {
+	if slices.Contains(k.listening(everywhere, true), keyUse{index: slices.Index(commands, newTab), cmd: newTab, key: key(0, ui.KeyN)}) {
 		t.Error("a plain key should type while a field has the keys")
 	}
 	if cmd := k.command(key(ui.Cmd, ui.KeyR), func(c *command) bool { return c != refresh }); cmd != newTab {

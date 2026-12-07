@@ -85,19 +85,45 @@ func paletteFor(c *ui.Context) *palette {
 	return &lightPalette
 }
 
+type backdropGradients struct {
+	opaque  []ui.GradientStop
+	vibrant []ui.GradientStop
+	glow    []ui.GradientStop
+}
+
+func makeBackdropGradients(pal *palette) backdropGradients {
+	makeWash := func(alpha float32) []ui.GradientStop {
+		stops := make([]ui.GradientStop, len(pal.wash))
+		for i, h := range pal.wash {
+			stops[i] = ui.GradientStop{Color: ui.Hex(h).Alpha(alpha), At: float32(i) / float32(len(pal.wash)-1)}
+		}
+		return stops
+	}
+	return backdropGradients{
+		opaque:  makeWash(1),
+		vibrant: makeWash(0.95),
+		glow:    []ui.GradientStop{{Color: pal.glow, At: 0}, {Color: pal.glow.Alpha(0), At: 0.5}},
+	}
+}
+
+var (
+	lightBackdrop = makeBackdropGradients(&lightPalette)
+	darkBackdrop  = makeBackdropGradients(&darkPalette)
+)
+
 // backdrop paints the wash on the root and a glow from the top right on
 // row, letting the window's material show through a little.
 func backdrop(c *ui.Context, row ui.Element, pal *palette) {
-	stops := make([]ui.GradientStop, len(pal.wash))
-	alpha := float32(1)
-	if c.Vibrancy() {
-		alpha = 0.95
+	bg := &lightBackdrop
+	if pal.dark {
+		bg = &darkBackdrop
 	}
-	for i, h := range pal.wash {
-		stops[i] = ui.GradientStop{Color: ui.Hex(h).Alpha(alpha), At: float32(i) / float32(len(pal.wash)-1)}
+	stops := bg.opaque
+	if c.Vibrancy() {
+		stops = bg.vibrant
 	}
 	c.Root().LinearGradient(ui.LinearGradient{Angle: 180, Oklab: true, Stops: stops})
-	row.LinearGradient(ui.LinearGradient{Angle: 225, Oklab: true, Stops: []ui.GradientStop{{Color: pal.glow, At: 0}, {Color: pal.glow.Alpha(0), At: 0.5}}})
+	row.LinearGradient(ui.LinearGradient{Angle: 225, Oklab: true, Stops: bg.glow})
 }
 
 // paned edges the card on the wash: a hairline in the light, a lit edge

@@ -129,10 +129,25 @@ var (
 
 var bracketRemover = strings.NewReplacer("[", "", "]", "")
 
+func hasIssueReferenceCandidate(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] == '#' {
+			next := s[i+1]
+			if next >= '0' && next <= '9' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // discussionMarkdown prepares a body for the Markdown view: HTML comments
 // go, <img> tags become images, and #123 or owner/repo#123 references become
 // links that open inside the app. Fenced code stays as written.
 func discussionMarkdown(body string, repo Repository) string {
+	if !strings.Contains(body, "```") && !strings.Contains(body, "~~~") {
+		return prose(body, repo)
+	}
 	lines := strings.Split(body, "\n")
 	out := make([]string, 0, len(lines))
 	start := 0
@@ -164,41 +179,57 @@ func discussionMarkdown(body string, repo Repository) string {
 
 // prose prepares Markdown outside fenced code.
 func prose(text string, repo Repository) string {
-	text = htmlComment.ReplaceAllString(text, "")
-	text = htmlImage.ReplaceAllStringFunc(text, func(tag string) string {
-		var src, alt string
-		for _, m := range htmlAttr.FindAllStringSubmatch(tag, -1) {
-			value := m[3] + m[4]
-			if strings.EqualFold(m[1], "src") {
-				src = value
-			} else {
-				alt = value
+	if strings.Contains(text, "<!--") {
+		text = htmlComment.ReplaceAllString(text, "")
+	}
+	if containsFold(text, "<img") {
+		text = htmlImage.ReplaceAllStringFunc(text, func(tag string) string {
+			var src, alt string
+			for _, m := range htmlAttr.FindAllStringSubmatch(tag, -1) {
+				value := m[3] + m[4]
+				if strings.EqualFold(m[1], "src") {
+					src = value
+				} else {
+					alt = value
+				}
 			}
-		}
-		if src == "" {
-			return tag
-		}
-		return "![" + bracketRemover.Replace(alt) + "](" + strings.ReplaceAll(src, " ", "%20") + ")"
-	})
-	if !strings.Contains(text, "#") {
+			if src == "" {
+				return tag
+			}
+			return "![" + bracketRemover.Replace(alt) + "](" + strings.ReplaceAll(src, " ", "%20") + ")"
+		})
+	}
+	if !hasIssueReferenceCandidate(text) {
 		return text
 	}
 	lines := strings.Split(text, "\n")
+	changed := false
 	for i, line := range lines {
-		if !strings.HasPrefix(line, "    ") && !strings.HasPrefix(line, "\t") {
-			lines[i] = linkReferences(line, repo)
+		if !strings.HasPrefix(line, "    ") && !strings.HasPrefix(line, "\t") && hasIssueReferenceCandidate(line) {
+			linked := linkReferences(line, repo)
+			if linked != line {
+				lines[i] = linked
+				changed = true
+			}
 		}
+	}
+	if !changed {
+		return text
 	}
 	return strings.Join(lines, "\n")
 }
 
 func linkReferences(line string, repo Repository) string {
-	if !strings.Contains(line, "#") {
+	if !hasIssueReferenceCandidate(line) {
 		return line
 	}
 	var skip [][]int
-	skip = append(skip, codeSpan.FindAllStringIndex(line, -1)...)
-	skip = append(skip, markdownLink.FindAllStringIndex(line, -1)...)
+	if strings.IndexByte(line, '`') >= 0 {
+		skip = append(skip, codeSpan.FindAllStringIndex(line, -1)...)
+	}
+	if strings.IndexByte(line, '[') >= 0 || strings.Contains(line, "http") {
+		skip = append(skip, markdownLink.FindAllStringIndex(line, -1)...)
+	}
 	inside := func(at int) bool {
 		for _, r := range skip {
 			if at >= r[0] && at < r[1] {
@@ -207,22 +238,41 @@ func linkReferences(line string, repo Repository) string {
 		}
 		return false
 	}
+	matches := issueReference.FindAllStringSubmatchIndex(line, -1)
+	if len(matches) == 0 {
+		return line
+	}
 	var b strings.Builder
+	repoStr := ""
 	last := 0
-	for _, m := range issueReference.FindAllStringSubmatchIndex(line, -1) {
+	for _, m := range matches {
 		start, end := m[4], m[5]
 		if inside(start) {
 			continue
 		}
+		if last == 0 {
+			b.Grow(len(line) + len(matches)*40)
+			repoStr = repo.String()
+		}
 		ref := line[start:end]
-		target := repo.String()
-		number := ref[strings.Index(ref, "#")+1:]
-		if slash := strings.Index(ref, "#"); slash > 0 {
+		slash := strings.IndexByte(ref, '#')
+		target := repoStr
+		if slash > 0 {
 			target = ref[:slash]
 		}
+		number := ref[slash+1:]
 		b.WriteString(line[last:start])
-		b.WriteString("[" + ref + "](https://github.com/" + target + "/issues/" + number + ")")
+		b.WriteByte('[')
+		b.WriteString(ref)
+		b.WriteString("](https://github.com/")
+		b.WriteString(target)
+		b.WriteString("/issues/")
+		b.WriteString(number)
+		b.WriteByte(')')
 		last = end
+	}
+	if last == 0 {
+		return line
 	}
 	b.WriteString(line[last:])
 	return b.String()

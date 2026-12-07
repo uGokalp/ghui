@@ -9,15 +9,32 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type labelPaletteEntry struct {
+	bg, border, text ui.Color
+}
+
+var labelColorCache = [2]map[string]labelPaletteEntry{{}, {}}
+
 // labelPill draws a label as GitHub does in the dark and on its new
 // light theme: a tint of the label's color, an edge of it, and its color
 // made legible for text, rather than a solid fill of any color.
 func labelPill(c *ui.Context, l Label) ui.Element {
 	pal := paletteFor(c)
-	base := labelColor(l.Color)
-	text := legible(base, pal.dark)
+	idx := 0
+	if pal.dark {
+		idx = 1
+	}
+	entry, ok := labelColorCache[idx][l.Color]
+	if !ok {
+		base := labelColor(l.Color)
+		entry = labelPaletteEntry{bg: base.Alpha(0.16), border: base.Alpha(0.4), text: legible(base, pal.dark)}
+		if len(labelColorCache[idx]) >= 512 {
+			clear(labelColorCache[idx])
+		}
+		labelColorCache[idx][l.Color] = entry
+	}
 	return ui.Text(c, l.Name).FontSize(11.5).FontWeight(600).SingleLine().Padding(0, 7).Height(20).Radius(10).
-		Background(base.Alpha(0.16)).Border(1, base.Alpha(0.4)).TextColor(text).Shrink(0)
+		Background(entry.bg).Border(1, entry.border).TextColor(entry.text).Shrink(0)
 }
 
 // legible moves a color toward white in the dark, or black in the light,

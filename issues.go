@@ -57,7 +57,7 @@ const pullRequestsQuery = `query PullRequests($owner: String!, $name: String!, $
       pageInfo { hasNextPage endCursor }
       nodes {
         __typename number title url state isDraft mergeable createdAt updatedAt totalCommentsCount
-        baseRefName headRefName additions deletions changedFiles
+        baseRefName headRefName headRefOid additions deletions changedFiles
         mergedAt mergedBy { login }
         author { login }
         labels(first: 20) { nodes { name color } }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"path"
 	"strconv"
 	"strings"
@@ -22,15 +21,42 @@ const (
 	codeFont    = "SF Mono, Menlo, Consolas, monospace"
 )
 
+var (
+	colorAdded       = ui.Hex("#0dbe4e")
+	colorDeleted     = ui.Hex("#ff2e3f")
+	colorModified    = ui.Hex("#d4a72c")
+	colorGeneratedFg = ui.Hex("#c56e0e")
+	colorGeneratedBg = colorGeneratedFg.Alpha(0.14)
+	colorWhite       = ui.Hex("#ffffff")
+	summaryRowKeyAny = any(diffRowKey{})
+)
+
+type diffAnnotationCache struct {
+	commentsID  *Comment
+	commentsLen int
+	width       float32
+	hasDraft    bool
+	draftSide   editor.DiffSide
+	draftLine   int
+	draftErr    bool
+	valid       bool
+	out         []editor.DiffAnnotation
+}
+
 type diffFile struct {
-	name   string
-	key    string // in diffViewed and diffCollapsed: repository, pull request and path
-	status string
-	patch  editor.FilePatch
-	lines  patchLines
-	state  *editor.DiffState
-	added  int
-	gone   int
+	name       string
+	dir, base  string
+	tip        string
+	statText   string
+	linesTip   string
+	key        string // in diffViewed and diffCollapsed: repository, pull request and path
+	status     string
+	patch      editor.FilePatch
+	lines      patchLines
+	linesBuilt bool
+	state      *editor.DiffState
+	added      int
+	gone       int
 	// startsFolded: binary, generated or very large.
 	startsFolded bool
 	generated    bool
@@ -43,6 +69,17 @@ type diffFile struct {
 	// rawAdded and rawGone count the lines GitHub's patch changes, whatever
 	// whitespace hides, to tell a file changed since it was viewed.
 	rawAdded, rawGone int
+	headerKeyAny      any
+	diffKeyAny        any
+	annCache          diffAnnotationCache
+}
+
+func (f *diffFile) patchLines() patchLines {
+	if !f.linesBuilt {
+		f.lines = linesOf(f.patch)
+		f.linesBuilt = true
+	}
+	return f.lines
 }
 
 // diffLayout is what the diff's views derive from its files, kept until a
@@ -52,6 +89,10 @@ type diffLayout struct {
 	rows        []diffRow
 	heads       []int
 	viewed      int
+	openFiles   int
+	added       int
+	gone        int
+	viewedLabel string
 	tree        []treeNode
 	treeVersion int
 	treeFilter  string
@@ -80,7 +121,7 @@ func newShownDiffFile(raw editor.FilePatch, hideSpace bool) *diffFile {
 	if hideSpace {
 		p = withoutWhitespace(raw)
 	}
-	f := &diffFile{name: p.NewName, patch: p, lines: linesOf(p), status: "modified"}
+	f := &diffFile{name: p.NewName, patch: p, status: "modified"}
 	f.rawAdded, f.rawGone = countLines(raw)
 	f.spaceOnly = hideSpace && len(p.Hunks) == 0 && len(raw.Hunks) > 0
 	switch {
@@ -91,7 +132,22 @@ func newShownDiffFile(raw editor.FilePatch, hideSpace bool) *diffFile {
 	case p.OldName != p.NewName:
 		f.status = "renamed"
 	}
-	f.added, f.gone = countLines(p)
+	if hideSpace {
+		f.added, f.gone = countLines(p)
+	} else {
+		f.added, f.gone = f.rawAdded, f.rawGone
+	}
+	f.dir, f.base = path.Split(f.name)
+	f.tip = f.name
+	if f.status == "renamed" {
+		f.tip = f.patch.OldName + " → " + f.patch.NewName
+	}
+	if f.added+f.gone > 0 {
+		f.statText = "+" + compactCount(f.added) + " -" + compactCount(f.gone)
+		f.linesTip = strconv.Itoa(f.added) + " lines added, " + strconv.Itoa(f.gone) + " removed"
+	}
+	f.headerKeyAny = diffRowKey{f.name, false}
+	f.diffKeyAny = diffRowKey{f.name, true}
 	f.generated = generated(f.name)
 	f.startsFolded = f.binary() || f.spaceOnly || f.generated || f.added+f.gone > foldedLines
 	return f
@@ -100,10 +156,13 @@ func newShownDiffFile(raw editor.FilePatch, hideSpace bool) *diffFile {
 func countLines(p editor.FilePatch) (added, gone int) {
 	for _, h := range p.Hunks {
 		for _, line := range h.Lines {
-			switch {
-			case strings.HasPrefix(line, "+"):
+			if line == "" {
+				continue
+			}
+			switch line[0] {
+			case '+':
 				added++
-			case strings.HasPrefix(line, "-"):
+			case '-':
 				gone++
 			}
 		}
@@ -167,7 +226,7 @@ func (a *App) layoutDiff() *diffLayout {
 	if l.version == a.diffVersion && l.rows != nil {
 		return l
 	}
-	l.version, l.viewed = a.diffVersion, 0
+	l.version, l.viewed, l.openFiles, l.added, l.gone = a.diffVersion, 0, 0, 0, 0
 	// Fresh slices: the lists' Key and Header closures keep the previous ones.
 	l.heads = make([]int, len(a.diffFiles))
 	l.rows = make([]diffRow, 1, 1+2*len(a.diffFiles))
@@ -177,11 +236,15 @@ func (a *App) layoutDiff() *diffLayout {
 		l.rows = append(l.rows, diffRow{file: i})
 		if !a.folded(f) {
 			l.rows = append(l.rows, diffRow{file: i, diff: true})
+			l.openFiles++
 		}
 		if a.viewed(f) {
 			l.viewed++
 		}
+		l.added += f.added
+		l.gone += f.gone
 	}
+	l.viewedLabel = strconv.Itoa(l.viewed) + " of " + strconv.Itoa(len(a.diffFiles)) + " viewed"
 	return l
 }
 
@@ -264,6 +327,20 @@ func (a *App) keepDiff() {
 	a.recentDiffs[a.diffFor] = recentDiff{a.diffPatches, a.diffList}
 }
 
+func prepareDiffStates(patches []editor.FilePatch, hideSpace bool) map[string]*editor.DiffState {
+	states := make(map[string]*editor.DiffState, len(patches))
+	for _, raw := range patches {
+		f := newShownDiffFile(raw, hideSpace)
+		if f.startsFolded || f.spaceOnly || f.binary() {
+			continue
+		}
+		st := &editor.DiffState{}
+		st.SetPatch(f.patch)
+		states[f.name] = st
+	}
+	return states
+}
+
 func (a *App) startDiffFetch() {
 	if a.kind != KindPRs || a.activeIssue <= 0 || a.diffLoading {
 		return
@@ -280,13 +357,33 @@ func (a *App) startDiffFetch() {
 	if a.prefetchingDiff == a.activeIssue {
 		a.stopDiffPrefetch()
 	}
-	read, repo, number := a.reads.diff.begin(), a.repo, a.activeIssue
+	read, repo, number, hideSpace := a.reads.diff.begin(), a.repo, a.activeIssue, a.ws.whitespace == 1
+	head := a.detail.Issue.HeadOID
 	a.diffVisible, a.diffLoading, a.diffError = true, true, ""
 	a.spawn(func() {
+		if cached, ok := readDiffCache(repo, number, head); ok {
+			if files, err := editor.ParsePatch(cached); err == nil && !cancelled(read.ctx) {
+				prepared := prepareDiffStates(files, hideSpace)
+				a.post(func() {
+					if !a.reads.diff.accepts(read) || a.diffLoaded {
+						return
+					}
+					a.setDiffFilesWithStates(files, prepared, hideSpace)
+					a.diffLoaded = true
+				})
+			}
+		}
 		text, err := fetchPullRequestDiff(read.ctx, repo, number)
 		var files []editor.FilePatch
+		var prepared map[string]*editor.DiffState
 		if err == nil {
 			files, err = editor.ParsePatch(text)
+			if err == nil && !cancelled(read.ctx) {
+				prepared = prepareDiffStates(files, hideSpace)
+				if head != "" {
+					_ = storeDiffCache(repo, number, head, text)
+				}
+			}
 		}
 		if cancelled(read.ctx) {
 			return
@@ -297,10 +394,12 @@ func (a *App) startDiffFetch() {
 			}
 			a.diffLoading = false
 			if err != nil {
-				a.diffError = err.Error()
+				if !a.diffLoaded {
+					a.diffError = err.Error()
+				}
 				return
 			}
-			a.setDiffFiles(files)
+			a.setDiffFilesWithStates(files, prepared, hideSpace)
 			a.diffLoaded = true
 			delete(a.recentDiffs, number)
 			delete(a.prefetchedDiffs, number)
@@ -309,36 +408,46 @@ func (a *App) startDiffFetch() {
 }
 
 func (a *App) setDiffFiles(patches []editor.FilePatch) {
-	previous := map[string]*diffFile{}
+	a.setDiffFilesWithStates(patches, nil, false)
+}
+
+func (a *App) setDiffFilesWithStates(patches []editor.FilePatch, prepared map[string]*editor.DiffState, preparedHideSpace bool) {
+	previous := make(map[string]*diffFile, len(a.diffFiles))
 	for _, f := range a.diffFiles {
 		previous[f.name] = f
 	}
-	a.diffPatches, a.diffHidesSpace = patches, a.ws.whitespace == 1
+	hideSpace := a.ws.whitespace == 1
+	a.diffPatches, a.diffHidesSpace = patches, hideSpace
 	a.guideFiles = nil
 	a.diffFiles = make([]*diffFile, 0, len(patches))
 	defer a.diffChanged()
+	totalOpenLines := 0
 	for _, p := range patches {
-		f := newShownDiffFile(p, a.diffHidesSpace)
+		f := newShownDiffFile(p, hideSpace)
 		f.key, f.view = a.diffKey(f.name), f.name
 		old := previous[f.name]
 		// A file whose change is the same keeps its viewer, and where it was.
 		if old != nil && old.added == f.added && old.gone == f.gone && old.spaceOnly == f.spaceOnly && old.state != nil {
 			f.state = old.state
+		} else if prepared != nil && preparedHideSpace == hideSpace {
+			f.state = prepared[f.name]
 		}
 		if old != nil && (old.rawAdded != f.rawAdded || old.rawGone != f.rawGone) && a.viewed(f) {
 			// It changed since it was viewed: it opens again.
 			a.setViewed(f, false)
+		}
+		if f.state == nil && !a.folded(f) && !f.spaceOnly && !f.binary() && totalOpenLines < 6000 {
+			f.state = &editor.DiffState{}
+			f.state.SetPatch(f.patch)
+			totalOpenLines += f.added + f.gone
 		}
 		a.diffFiles = append(a.diffFiles, f)
 	}
 }
 
 func (a *App) diffStats() (files, added, deleted int) {
-	for _, f := range a.diffFiles {
-		added += f.added
-		deleted += f.gone
-	}
-	return len(a.diffFiles), added, deleted
+	l := a.layoutDiff()
+	return len(a.diffFiles), l.added, l.gone
 }
 
 // closeDiff goes back to the discussion; a diff still loading goes on, to
@@ -357,13 +466,13 @@ func (a *App) dropDiff() {
 func statusLetter(status string) (string, ui.Color) {
 	switch status {
 	case "added":
-		return "A", ui.Hex("#0dbe4e")
+		return "A", colorAdded
 	case "deleted":
-		return "D", ui.Hex("#ff2e3f")
+		return "D", colorDeleted
 	case "renamed":
 		return "R", blue
 	}
-	return "M", ui.Hex("#d4a72c")
+	return "M", colorModified
 }
 
 func lineCounts(c *ui.Context, added, gone int, size float32) {
@@ -408,9 +517,13 @@ func (a *App) diffCards(c *ui.Context, pal *palette) {
 	ls.Key = func(i int) any {
 		r := rows[i]
 		if r.file < 0 {
-			return diffRowKey{}
+			return summaryRowKeyAny
 		}
-		return diffRowKey{a.diffFiles[r.file].name, r.diff}
+		f := a.diffFiles[r.file]
+		if r.diff {
+			return f.diffKeyAny
+		}
+		return f.headerKeyAny
 	}
 	ui.List(c.Key("diff_"+strconv.Itoa(a.activeIssue)), ls, len(rows), func(i int) {
 		r := rows[i]
@@ -442,7 +555,7 @@ func (a *App) pullSummary(c *ui.Context, pal *palette) {
 			initial = strings.ToUpper(author[:1])
 		}
 		ui.Box(c).Size(34, 34).Radius(17).Center().Shrink(0).Background(avatarColor(author)).Children(func() {
-			ui.Text(c, initial).FontSize(14).FontWeight(650).TextColor(ui.Hex("#ffffff"))
+			ui.Text(c, initial).FontSize(14).FontWeight(650).TextColor(colorWhite)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Text(c, issue.Title).FontSize(14).FontWeight(650).SingleLine().Ellipsis("…").Tooltip(issue.Title)
@@ -485,10 +598,6 @@ func (a *App) fileHeader(c *ui.Context, pal *palette, f *diffFile, folding func(
 	if a.diffFocus == f.name {
 		hdr.BorderColor(t.Accent.Alpha(0.5))
 	}
-	tip := f.name
-	if f.status == "renamed" {
-		tip = f.patch.OldName + " → " + f.patch.NewName
-	}
 	hdr.ContextMenu(func(m *ui.Menu) {
 		if m.Item("Copy Path").Chosen() {
 			a.copyText(f.name)
@@ -507,7 +616,7 @@ func (a *App) fileHeader(c *ui.Context, pal *palette, f *diffFile, folding func(
 	})
 	hdr.Children(func() {
 		toggle := ui.ButtonBase(c.Key("toggle")).Height(diffHeaderHeight).Gap(8).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Start).
-			Label(f.name).Tooltip(tip).FocusRing(false)
+			Label(f.name).Tooltip(f.tip).FocusRing(false)
 		toggle.OnClick(func() {
 			folding()
 			a.setFolded(f, !folded)
@@ -523,14 +632,13 @@ func (a *App) fileHeader(c *ui.Context, pal *palette, f *diffFile, folding func(
 				}
 				ic.Rotate(ic.AnimateTo("turn", turned, snap))
 			})
-			dir, name := path.Split(f.name)
 			color := pal.text
 			if folded || viewed || f.status == "deleted" {
 				color = pal.textMuted
 			}
 			ui.RichText(c,
-				ui.Span{Text: dir, Color: pal.textMuted},
-				ui.Span{Text: name, Color: color, Weight: 650},
+				ui.Span{Text: f.dir, Color: pal.textMuted},
+				ui.Span{Text: f.base, Color: color, Weight: 650},
 			).Font(codeFont).FontSize(12.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 		letter, color := statusLetter(f.status)
@@ -541,11 +649,11 @@ func (a *App) fileHeader(c *ui.Context, pal *palette, f *diffFile, folding func(
 		case f.binary():
 			pill(c, "Binary", pal.chip, pal.textMuted)
 		case f.generated:
-			pill(c, "Generated", ui.Hex("#c56e0e").Alpha(0.14), ui.Hex("#c56e0e"))
+			pill(c, "Generated", colorGeneratedBg, colorGeneratedFg)
 		}
 		if f.added+f.gone > 0 {
 			ui.Row(c).Padding(4, 9).Radius(14).Background(pal.chip).Shrink(0).
-				Tooltip(fmt.Sprintf("%d lines added, %d removed", f.added, f.gone)).Children(func() { lineCounts(c, f.added, f.gone, 12) })
+				Tooltip(f.linesTip).Children(func() { lineCounts(c, f.added, f.gone, 12) })
 		}
 		a.viewedButton(c, pal, f, viewed, folding)
 	})
@@ -614,9 +722,10 @@ func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
 // ---- The diff's sidebar: the files as a tree ----
 
 type treeNode struct {
-	key, name string
-	depth     int
-	file      int // -1 for a directory
+	key, name, tooltip string
+	keyAny             any
+	depth              int
+	file               int // -1 for a directory
 }
 
 // diffTree lists the files matching the filter under their directories,
@@ -640,7 +749,7 @@ func (a *App) buildDiffTree() []treeNode {
 	root := newDir()
 	query := strings.ToLower(strings.TrimSpace(a.diffFilter))
 	for i, f := range a.diffFiles {
-		if query != "" && !strings.Contains(strings.ToLower(f.name), query) {
+		if query != "" && !containsFold(f.name, query) {
 			continue
 		}
 		parts := strings.Split(f.name, "/")
@@ -657,14 +766,16 @@ func (a *App) buildDiffTree() []treeNode {
 		d.files[parts[len(parts)-1]] = i
 		d.order = append(d.order, "f"+parts[len(parts)-1])
 	}
-	var nodes []treeNode
+	nodes := make([]treeNode, 0, len(a.diffFiles)*2)
 	var walk func(d *dir, prefix string, depth int)
 	walk = func(d *dir, prefix string, depth int) {
 		for _, o := range d.order {
 			name := o[1:]
 			if o[0] == 'f' {
 				i := d.files[name]
-				nodes = append(nodes, treeNode{key: "f:" + a.diffFiles[i].name, name: name, depth: depth, file: i})
+				full := a.diffFiles[i].name
+				key := "f:" + full
+				nodes = append(nodes, treeNode{key: key, keyAny: key, name: name, tooltip: full, depth: depth, file: i})
 				continue
 			}
 			sub, label := d.dirs[name], name
@@ -673,17 +784,15 @@ func (a *App) buildDiffTree() []treeNode {
 				label += "/" + child
 				sub = sub.dirs[child]
 			}
-			key := "d:" + prefix + label
-			nodes = append(nodes, treeNode{key: key, name: label, depth: depth, file: -1})
+			tip := prefix + label
+			key := "d:" + tip
+			nodes = append(nodes, treeNode{key: key, keyAny: key, name: label, tooltip: tip, depth: depth, file: -1})
 			if !a.diffClosedDirs[key] {
-				walk(sub, prefix+label+"/", depth+1)
+				walk(sub, tip+"/", depth+1)
 			}
 		}
 	}
 	walk(root, "", 0)
-	if nodes == nil {
-		nodes = []treeNode{}
-	}
 	return nodes
 }
 
@@ -714,12 +823,12 @@ func (a *App) diffSidebar(c *ui.Context, pal *palette) {
 			}
 		}
 	}
-	a.diffFileList.Key = func(i int) any { return nodes[i].key }
+	a.diffFileList.Key = func(i int) any { return nodes[i].keyAny }
 	a.diffFileList.Label = func(i int) string { return nodes[i].name }
 	ui.List(c.Key("diff_files"), &a.diffFileList, len(nodes), func(row int) {
 		n := nodes[row]
 		item := ui.ButtonBase(c.Key(n.key)).Height(28).Padding(0, 8, 0, 6+float32(n.depth)*14).Gap(6).Radius(6).
-			AlignItems(ui.Center).Justify(ui.Start).Label(n.name).Tooltip(strings.TrimPrefix(strings.TrimPrefix(n.key, "f:"), "d:"))
+			AlignItems(ui.Center).Justify(ui.Start).Label(n.name).Tooltip(n.tooltip)
 		item.Border(1, ui.Transparent)
 		bg := ui.Transparent
 		switch {
@@ -761,8 +870,8 @@ func (a *App) diffSidebar(c *ui.Context, pal *palette) {
 				color = pal.textMuted
 			}
 			ui.Text(c, n.name).FontSize(13).TextColor(color).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if f.added+f.gone > 0 {
-				ui.Text(c, fmt.Sprintf("+%s -%s", compactCount(f.added), compactCount(f.gone))).Font(codeFont).FontSize(10).
+			if f.statText != "" {
+				ui.Text(c, f.statText).Font(codeFont).FontSize(10).
 					FontWeight(600).TextColor(pal.textFaint).Shrink(0)
 			}
 			letter, lc := statusLetter(f.status)
@@ -777,18 +886,22 @@ func (a *App) diffSidebar(c *ui.Context, pal *palette) {
 		if !a.diffLoaded || len(a.diffFiles) == 0 {
 			return
 		}
-		ui.Text(c, fmt.Sprintf("%d of %d viewed", a.viewedCount(), len(a.diffFiles))).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
-		_, added, gone := a.diffStats()
-		lineCounts(c, added, gone, 11.5)
+		l := a.layoutDiff()
+		ui.Text(c, l.viewedLabel).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
+		lineCounts(c, l.added, l.gone, 11.5)
 	})
 }
 
 func compactCount(n int) string {
 	switch {
 	case n < 1000:
-		return fmt.Sprint(n)
+		return strconv.Itoa(n)
 	case n < 10000:
-		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1000), ".0") + "k"
+		tenths := (n + 50) / 100
+		if tenths%10 == 0 {
+			return strconv.Itoa(tenths/10) + "k"
+		}
+		return strconv.Itoa(tenths/10) + "." + strconv.Itoa(tenths%10) + "k"
 	}
-	return fmt.Sprintf("%dk", (n+500)/1000)
+	return strconv.Itoa((n+500)/1000) + "k"
 }

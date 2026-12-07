@@ -304,12 +304,7 @@ func (a *App) bindings(cmd *command) []Binding { return a.ws.keys.of(cmd) }
 
 // hint is a command's first key for a tooltip, as " (⌘R)".
 func (a *App) hint(id string) string {
-	if cmd := commandByID(id); cmd != nil {
-		if label := a.keysLabel(cmd); label != "" {
-			return " (" + label + ")"
-		}
-	}
-	return ""
+	return a.ws.keys.hint(id)
 }
 
 func (a *App) keysLabel(cmd *command) string {
@@ -325,9 +320,16 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.ws.settings.open {
 		return
 	}
-	for _, use := range a.ws.keys.listening(a.enabled, a.typing(c)) {
-		cmd := use.cmd
-		c.OnWindowShortcut(use.key.Mods, use.key.Key, func() { cmd.run(a) })
+	if len(a.cmdRunners) != len(commands) {
+		a.cmdRunners = make([]func(), len(commands))
+		for i, cmd := range commands {
+			cmd := cmd
+			a.cmdRunners[i] = func() { cmd.run(a) }
+		}
+	}
+	a.keyScratch = a.ws.keys.listeningInto(a.keyScratch[:0], a.enabled, a.typingNow)
+	for _, use := range a.keyScratch {
+		c.OnWindowShortcut(use.key.Mods, use.key.Key, a.cmdRunners[use.index])
 	}
 }
 

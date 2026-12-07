@@ -74,62 +74,43 @@ func loadWorkspaceState() (workspaceState, error) {
 }
 
 func storeOpenTabs(tabs []savedTab, active int) error {
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		if _, err := db.Execute(ctx, `DELETE FROM window_tabs`); err != nil {
-			return err
-		}
-		for i, t := range tabs {
-			if _, err := db.Execute(ctx, `INSERT INTO window_tabs (position, name, kind, active) VALUES (?, ?, ?, ?)`,
-				i, t.repo.String(), t.kind.key(), either(i == active, 1, 0)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	stmts := make([]sqlite.Statement, 0, len(tabs)+1)
+	stmts = append(stmts, sqlite.Statement{SQL: `DELETE FROM window_tabs`})
+	for i, t := range tabs {
+		stmts = append(stmts, sqlite.Statement{SQL: `INSERT INTO window_tabs (position, name, kind, active) VALUES (?, ?, ?, ?)`,
+			Args: []any{i, t.repo.String(), t.kind.key(), either(i == active, 1, 0)}})
+	}
+	return writeStatements(stmts)
 }
 
 func storeFavorites(names []string) error {
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		if _, err := db.Execute(ctx, `DELETE FROM favorite_repositories`); err != nil {
-			return err
-		}
-		for i, name := range names {
-			if _, err := db.Execute(ctx, `INSERT INTO favorite_repositories (position, name) VALUES (?, ?)`, i, name); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	stmts := make([]sqlite.Statement, 0, len(names)+1)
+	stmts = append(stmts, sqlite.Statement{SQL: `DELETE FROM favorite_repositories`})
+	for i, name := range names {
+		stmts = append(stmts, sqlite.Statement{SQL: `INSERT INTO favorite_repositories (position, name) VALUES (?, ?)`, Args: []any{i, name}})
+	}
+	return writeStatements(stmts)
 }
 
 func storeSettings(values map[string]string) error {
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		for key, value := range values {
-			if _, err := db.Execute(ctx, `INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, key, value); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	stmts := make([]sqlite.Statement, 0, len(values))
+	for key, value := range values {
+		stmts = append(stmts, sqlite.Statement{SQL: `INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, Args: []any{key, value}})
+	}
+	return writeStatements(stmts)
 }
 
 func storeRecentRepository(repo Repository) error {
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		_, err := db.Execute(ctx, `INSERT OR REPLACE INTO recent_repositories (key, name, opened) VALUES (?, ?, ?)`,
-			repo.lower(), repo.String(), time.Now().UnixMilli())
-		return err
-	})
+	return writeStatements([]sqlite.Statement{{SQL: `INSERT OR REPLACE INTO recent_repositories (key, name, opened) VALUES (?, ?, ?)`,
+		Args: []any{repo.lower(), repo.String(), time.Now().UnixMilli()}}})
 }
 
 func storeChatgptReview(review ChatgptReview) error {
 	if review.Key == "" {
 		return errors.New("missing review key")
 	}
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		_, err := db.Execute(ctx, `INSERT OR REPLACE INTO chatgpt_reviews (key, pr_url, conversation_url) VALUES (?, ?, ?)`,
-			review.Key, review.PRURL, review.ConversationURL)
-		return err
-	})
+	return writeStatements([]sqlite.Statement{{SQL: `INSERT OR REPLACE INTO chatgpt_reviews (key, pr_url, conversation_url) VALUES (?, ?, ?)`,
+		Args: []any{review.Key, review.PRURL, review.ConversationURL}}})
 }
 
 // restore applies the last session's state to a new workspace and opens

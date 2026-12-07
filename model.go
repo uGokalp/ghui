@@ -134,6 +134,88 @@ type Check struct {
 	Name, Workflow, State, URL string
 }
 
+var boxedInts [16384]any
+
+func init() {
+	for i := range boxedInts {
+		boxedInts[i] = i
+	}
+}
+
+func boxedInt(n int) any {
+	if n >= 0 && n < len(boxedInts) {
+		return boxedInts[n]
+	}
+	return n
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b | 0x20
+	}
+	return b
+}
+
+// containsFold reports whether s contains lowerNeedle (already lowercased),
+// without allocating on ASCII inputs.
+func containsFold(s, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(s) < n {
+		return false
+	}
+	if !isASCII(s) || !isASCII(lowerNeedle) {
+		return strings.Contains(strings.ToLower(s), lowerNeedle)
+	}
+	first := lowerNeedle[0]
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		if asciiLower(s[i]) != first {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			if asciiLower(s[i+j]) != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+func parsePositiveInt(s string) (int, bool) {
+	if s == "" || s[0] < '1' || s[0] > '9' {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if n > (1<<30)/10 {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
 func (i Issue) githubURL(repo Repository) string {
 	if i.URL != "" {
 		return i.URL
@@ -142,7 +224,7 @@ func (i Issue) githubURL(repo Repository) string {
 	if i.Kind == KindPRs {
 		path = "pull"
 	}
-	return fmt.Sprintf("https://github.com/%s/%s/%d", repo, path, i.Number)
+	return "https://github.com/" + repo.Owner + "/" + repo.Name + "/" + path + "/" + strconv.Itoa(i.Number)
 }
 
 // Codex's review bot reacts with a thumbs up when it finds no issues.
@@ -154,7 +236,7 @@ func (i Issue) codexReviewPassed() bool {
 		if g.Content != "THUMBS_UP" {
 			continue
 		}
-		return slices.ContainsFunc(g.Users, func(u string) bool { return strings.Contains(strings.ToLower(u), "codex") })
+		return slices.ContainsFunc(g.Users, func(u string) bool { return containsFold(u, "codex") })
 	}
 	return false
 }
@@ -307,8 +389,37 @@ func numbersOf(issues []Issue) map[int]bool {
 	return m
 }
 
+func parseDigits(s string) (int, bool) {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		n = n*10 + int(s[i]-'0')
+	}
+	return n, true
+}
+
+func parseRFC3339(source string) (time.Time, error) {
+	if len(source) == 20 && source[4] == '-' && source[7] == '-' && source[10] == 'T' && source[13] == ':' && source[16] == ':' && source[19] == 'Z' {
+		y, okY := parseDigits(source[0:4])
+		mo, okMo := parseDigits(source[5:7])
+		d, okD := parseDigits(source[8:10])
+		h, okH := parseDigits(source[11:13])
+		mi, okMi := parseDigits(source[14:16])
+		se, okSe := parseDigits(source[17:19])
+		if okY && okMo && okD && okH && okMi && okSe && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h <= 23 && mi <= 59 && se <= 60 {
+			t := time.Date(y, time.Month(mo), d, h, mi, se, 0, time.UTC)
+			if t.Month() == time.Month(mo) && t.Day() == d {
+				return t, nil
+			}
+		}
+	}
+	return time.Parse(time.RFC3339, source)
+}
+
 func relativeTime(source string, now time.Time) string {
-	created, err := time.Parse(time.RFC3339, source)
+	created, err := parseRFC3339(source)
 	if err != nil {
 		return "at an unknown time"
 	}
@@ -317,25 +428,29 @@ func relativeTime(source string, now time.Time) string {
 	case s < 60:
 		return "just now"
 	case s < 3600:
-		return fmt.Sprintf("%dm ago", s/60)
+		return strconv.FormatInt(s/60, 10) + "m ago"
 	case s < 86400:
-		return fmt.Sprintf("%dh ago", s/3600)
+		return strconv.FormatInt(s/3600, 10) + "h ago"
 	case s < 2592000:
-		return fmt.Sprintf("%dd ago", s/86400)
+		return strconv.FormatInt(s/86400, 10) + "d ago"
 	case s < 31536000:
-		return fmt.Sprintf("%dmo ago", s/2592000)
+		return strconv.FormatInt(s/2592000, 10) + "mo ago"
 	}
-	return fmt.Sprintf("%dy ago", s/31536000)
+	return strconv.FormatInt(s/31536000, 10) + "y ago"
 }
 
 func formatCount(n int) string {
+	if n > -1000 && n < 1000 {
+		return strconv.Itoa(n)
+	}
 	digits := strconv.Itoa(n)
 	var b strings.Builder
-	for i, d := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
+	b.Grow(len(digits) + len(digits)/3)
+	for i := 0; i < len(digits); i++ {
+		if i > 0 && digits[i-1] != '-' && (len(digits)-i)%3 == 0 {
 			b.WriteByte(',')
 		}
-		b.WriteRune(d)
+		b.WriteByte(digits[i])
 	}
 	return b.String()
 }

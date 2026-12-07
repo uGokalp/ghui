@@ -2,3 +2,6 @@
 /.mygo/
 mygo_windows_*.syso
 /ghui
+/ghui.test
+*.test
+/.claude/

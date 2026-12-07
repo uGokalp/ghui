@@ -167,6 +167,9 @@ type App struct {
 	// and prefetchingDiff the pull request whose diff is loading so.
 	prefetchedDiffs map[int][]editor.FilePatch
 	prefetchingDiff int
+	cmdRunners      []func()
+	keyScratch      []keyUse
+	inlineIdx       inlineCommentIndex
 	detailScrolls   map[int]ui.ListState
 	// commentKind and commentBody describe the comment being posted.
 	commentKind ItemKind
@@ -503,10 +506,10 @@ func (a *App) visibleIssues() []Issue {
 
 func (a *App) filterVisible() []Issue {
 	query := strings.ToLower(strings.TrimSpace(a.search))
-	number := strings.TrimPrefix(query, "#")
+	number, hasNumber := parsePositiveInt(strings.TrimPrefix(query, "#"))
 	return filterIssues(a.issues, func(i Issue) bool {
-		return (query == "" || strings.Contains(strings.ToLower(i.Title), query) || strconv.Itoa(i.Number) == number ||
-			strings.Contains(strings.ToLower(i.Author), query)) &&
+		return (query == "" || (hasNumber && i.Number == number) || containsFold(i.Title, query) ||
+			containsFold(i.Author, query)) &&
 			(a.author == allAuthors || i.Author == a.author) &&
 			(a.label == allLabels || slices.ContainsFunc(i.Labels, func(l Label) bool { return l.Name == a.label })) &&
 			(a.assignee == allAssignees || slices.Contains(i.Assignees, a.assignee)) &&
@@ -1013,6 +1016,11 @@ func (a *App) startMergeInfoFetches() {
 		if _, ok := a.mergeInfos[number]; ok {
 			continue
 		}
+		if issue.HeadOID != "" && issue.Mergeable != "" && issue.Mergeable != "UNKNOWN" {
+			a.mergeInfos[number] = MergeInfo{HeadOID: issue.HeadOID, Mergeable: issue.Mergeable,
+				MergeableNow: issue.State == "OPEN" && !issue.IsDraft && issue.Mergeable != "CONFLICTING"}
+			continue
+		}
 		a.mergeInfoPending[number] = true
 		if !a.reads.mergeInfo.accepts(a.mergeInfoRead) {
 			a.mergeInfoRead = a.reads.mergeInfo.begin()
@@ -1113,7 +1121,7 @@ func (a *App) ciCountsLabel() string {
 // ---- ChatGPT review ----
 
 func (a *App) chatgptReviewMarker(issue Issue) string {
-	if issue.Kind != KindPRs {
+	if len(a.ws.reviews) == 0 || issue.Kind != KindPRs {
 		return ""
 	}
 	if _, ok := a.ws.reviews[strings.ToLower(issue.githubURL(a.repo))]; ok {

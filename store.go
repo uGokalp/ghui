@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 )
 
-const schema = `
+const schemaSQL = `
 CREATE TABLE IF NOT EXISTS issues (
   key TEXT PRIMARY KEY, repository TEXT, number INTEGER, title TEXT, state TEXT,
   created_at TEXT, updated_at TEXT, metadata TEXT, body TEXT, body_loaded INTEGER, listed INTEGER);
@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS window_tabs (position INTEGER PRIMARY KEY, name TEXT,
 CREATE TABLE IF NOT EXISTS favorite_repositories (position INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS guides (key TEXT PRIMARY KEY, guide TEXT, written INTEGER);
+CREATE TABLE IF NOT EXISTS discussions (key TEXT PRIMARY KEY, comments TEXT, cursor TEXT, has_next INTEGER, count INTEGER);
+CREATE TABLE IF NOT EXISTS diffs (key TEXT PRIMARY KEY, head TEXT, diff TEXT);
 CREATE INDEX IF NOT EXISTS issues_created ON issues(repository, state, listed, created_at);
 CREATE INDEX IF NOT EXISTS issues_updated ON issues(repository, state, listed, updated_at);`
 
@@ -77,12 +79,14 @@ func database() (*sqlite.DB, error) {
 				return
 			}
 		}
-		for _, stmt := range splitStatements(schema) {
-			if _, err := db.Execute(ctx, stmt); err != nil {
-				dbErr = err
-				db.Close()
-				return
-			}
+		schema := make([]sqlite.Statement, 0, 16)
+		for _, stmt := range splitStatements(schemaSQL) {
+			schema = append(schema, sqlite.Statement{SQL: stmt})
+		}
+		if _, err := db.Transaction(ctx, schema); err != nil {
+			dbErr = err
+			db.Close()
+			return
 		}
 		dbConn = db
 	})
@@ -136,14 +140,49 @@ func b2i(b bool) int {
 }
 
 func loadStoredIssue(ctx context.Context, db *sqlite.DB, key string) (*storedIssue, error) {
-	rows, err := db.Query(ctx, `SELECT key, repository, number, title, state, created_at, updated_at, metadata, body, body_loaded, listed FROM issues WHERE key = ?`, key)
-	if err != nil || len(rows.Values) == 0 {
+	found, err := loadStoredIssues(ctx, db, []string{key})
+	if err != nil {
 		return nil, err
 	}
-	v := rows.Values[0]
-	return &storedIssue{key: str(v[0]), repository: str(v[1]), number: num(v[2]), title: str(v[3]), state: str(v[4]),
-		createdAt: str(v[5]), updatedAt: str(v[6]), metadata: str(v[7]), body: str(v[8]), bodyLoaded: boolean(v[9]), listed: boolean(v[10])}, nil
+	return found[key], nil
 }
+
+// loadStoredIssues reads every row named by keys in one query.
+func loadStoredIssues(ctx context.Context, db *sqlite.DB, keys []string) (map[string]*storedIssue, error) {
+	found := make(map[string]*storedIssue, len(keys))
+	if len(keys) == 0 {
+		return found, nil
+	}
+	var b strings.Builder
+	b.Grow(len(storedIssueColumns) + len(keys)*2 + 24)
+	b.WriteString(`SELECT `)
+	b.WriteString(storedIssueColumns)
+	b.WriteString(` FROM issues WHERE key IN (`)
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('?')
+		args[i] = k
+	}
+	b.WriteByte(')')
+	rows, err := db.Query(ctx, b.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range rows.Values {
+		s := storedIssue{key: str(v[0]), repository: str(v[1]), number: num(v[2]), title: str(v[3]), state: str(v[4]),
+			createdAt: str(v[5]), updatedAt: str(v[6]), metadata: str(v[7]), body: str(v[8]), bodyLoaded: boolean(v[9]), listed: boolean(v[10])}
+		found[s.key] = &s
+	}
+	return found, nil
+}
+
+const storedIssueColumns = `key, repository, number, title, state, created_at, updated_at, metadata, body, body_loaded, listed`
+
+const issueInsertSQL = `INSERT OR REPLACE INTO issues (key, repository, number, title, state, created_at, updated_at, metadata, body, body_loaded, listed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 func decodeStoredIssue(metadata string) (Issue, error) {
 	var issue Issue
@@ -151,91 +190,86 @@ func decodeStoredIssue(metadata string) (Issue, error) {
 	return issue, err
 }
 
-func saveIssue(ctx context.Context, db *sqlite.DB, repo Repository, issue Issue, bodyLoaded bool) error {
+// mergedRecord is the row issue should write, keeping newer metadata a
+// slower response must not revert and a body already stored.
+func mergedRecord(repo Repository, issue Issue, bodyLoaded bool, previous *storedIssue) storedIssue {
 	repository := storageRepository(repo, issue.Kind)
-	key := repository + "#" + itoa(issue.Number)
-	previous, err := loadStoredIssue(ctx, db, key)
-	if err != nil {
-		return err
-	}
 	meta := issue
 	meta.Body = ""
 	encoded, _ := json.Marshal(meta)
-	record := storedIssue{key: key, repository: repository, number: issue.Number, title: issue.Title, state: issue.listState(),
+	record := storedIssue{key: repository + "#" + itoa(issue.Number), repository: repository, number: issue.Number, title: issue.Title, state: issue.listState(),
 		createdAt: issue.CreatedAt, updatedAt: issue.updatedAt(), metadata: string(encoded), body: issue.Body, bodyLoaded: bodyLoaded, listed: true}
-	if previous != nil {
-		old := *previous
-		oldIssue, _ := decodeStoredIssue(old.metadata)
-		wasMerged := issue.Kind == KindPRs && oldIssue.State == "MERGED"
-		staleOpen := old.state == "CLOSED" && issue.State == "OPEN" && old.updatedAt == record.updatedAt
-		staleDraft := issue.Kind == KindPRs && !oldIssue.IsDraft && issue.IsDraft && old.updatedAt == record.updatedAt
-		if (old.updatedAt > record.updatedAt && issue.State != "MERGED") || (wasMerged && issue.State != "MERGED") || staleOpen || staleDraft {
-			// A slower response must not revert newer metadata from another
-			// worker. Merged PRs cannot reopen; a confirmed closure beats an
-			// OPEN read from the same second; a stale draft read must not undo
-			// marking a PR ready.
-			record = old
-			record.listed = true
-		} else if !bodyLoaded {
-			record.body, record.bodyLoaded = old.body, old.bodyLoaded
-		}
-		if bodyLoaded && (old.updatedAt <= issue.updatedAt() || !old.bodyLoaded) {
-			record.body, record.bodyLoaded = issue.Body, true
-		}
+	if previous == nil {
+		return record
 	}
-	_, err = db.Execute(ctx, `INSERT OR REPLACE INTO issues (key, repository, number, title, state, created_at, updated_at, metadata, body, body_loaded, listed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, record.key, record.repository, record.number, record.title, record.state,
-		record.createdAt, record.updatedAt, record.metadata, record.body, b2i(record.bodyLoaded), b2i(record.listed))
-	return err
+	old := *previous
+	oldIssue, _ := decodeStoredIssue(old.metadata)
+	wasMerged := issue.Kind == KindPRs && oldIssue.State == "MERGED"
+	staleOpen := old.state == "CLOSED" && issue.State == "OPEN" && old.updatedAt == record.updatedAt
+	staleDraft := issue.Kind == KindPRs && !oldIssue.IsDraft && issue.IsDraft && old.updatedAt == record.updatedAt
+	if (old.updatedAt > record.updatedAt && issue.State != "MERGED") || (wasMerged && issue.State != "MERGED") || staleOpen || staleDraft {
+		// A slower response must not revert newer metadata from another
+		// worker. Merged PRs cannot reopen; a confirmed closure beats an
+		// OPEN read from the same second; a stale draft read must not undo
+		// marking a PR ready.
+		record = old
+		record.listed = true
+	} else if !bodyLoaded {
+		record.body, record.bodyLoaded = old.body, old.bodyLoaded
+	}
+	if bodyLoaded && (old.updatedAt <= issue.updatedAt() || !old.bodyLoaded) {
+		record.body, record.bodyLoaded = issue.Body, true
+	}
+	return record
 }
 
-// withTransaction runs fn on the shared connection, one writer at a time.
-// MyGo's SQLite refuses SAVEPOINT, so fn runs without a transaction there.
-func withTransaction(fn func(ctx context.Context, db *sqlite.DB) error) error {
+func (s storedIssue) statement() sqlite.Statement {
+	return sqlite.Statement{SQL: issueInsertSQL, Args: []any{s.key, s.repository, s.number, s.title, s.state,
+		s.createdAt, s.updatedAt, s.metadata, s.body, b2i(s.bodyLoaded), b2i(s.listed)}}
+}
+
+// writeStatements runs stmts as one transaction, one writer at a time, so a
+// group of changes lands together in a single commit.
+func writeStatements(stmts []sqlite.Statement) error {
+	if len(stmts) == 0 {
+		return nil
+	}
 	db, err := database()
 	if err != nil {
 		return err
 	}
 	dbWrite.Lock()
 	defer dbWrite.Unlock()
-	ctx := context.Background()
-	if _, err := db.Execute(ctx, "SAVEPOINT ghui"); err != nil {
-		return fn(ctx, db)
-	}
-	if err := fn(ctx, db); err != nil {
-		db.Execute(ctx, "ROLLBACK TO ghui")
-		db.Execute(ctx, "RELEASE ghui")
-		return err
-	}
-	_, err = db.Execute(ctx, "RELEASE ghui")
+	_, err = db.Transaction(context.Background(), stmts)
 	return err
 }
 
 func savePage(ctx context.Context, db *sqlite.DB, r FetchRequest, page IssuePage, complete bool) error {
 	repository := storageRepository(r.Repo, r.Kind)
-	if _, err := db.Execute(ctx, `INSERT OR REPLACE INTO repositories (key, open_count, closed_count) VALUES (?, ?, ?)`,
-		repository, page.OpenCount, page.ClosedCount); err != nil {
+	keys := make([]string, len(page.Issues))
+	for i, issue := range page.Issues {
+		keys[i] = repository + "#" + itoa(issue.Number)
+	}
+	existing, err := loadStoredIssues(ctx, db, keys)
+	if err != nil {
 		return err
 	}
+	stmts := make([]sqlite.Statement, 0, len(page.Issues)+3)
+	stmts = append(stmts, sqlite.Statement{SQL: `INSERT OR REPLACE INTO repositories (key, open_count, closed_count) VALUES (?, ?, ?)`,
+		Args: []any{repository, page.OpenCount, page.ClosedCount}})
 	if complete && !r.Append {
 		// Hide missing rows only in the range covered by a successful refresh.
 		// Older pages and downloaded descriptions remain available.
 		if !page.HasNext {
-			if _, err := db.Execute(ctx, `UPDATE issues SET listed = 0 WHERE repository = ? AND state = ?`, repository, r.State); err != nil {
-				return err
-			}
+			stmts = append(stmts, sqlite.Statement{SQL: `UPDATE issues SET listed = 0 WHERE repository = ? AND state = ?`, Args: []any{repository, r.State}})
 		} else if len(page.Issues) > 0 {
 			last := page.Issues[len(page.Issues)-1]
-			if _, err := db.Execute(ctx, `UPDATE issues SET listed = 0 WHERE repository = ? AND state = ? AND (created_at > ? OR (created_at = ? AND number >= ?))`,
-				repository, r.State, last.CreatedAt, last.CreatedAt, last.Number); err != nil {
-				return err
-			}
+			stmts = append(stmts, sqlite.Statement{SQL: `UPDATE issues SET listed = 0 WHERE repository = ? AND state = ? AND (created_at > ? OR (created_at = ? AND number >= ?))`,
+				Args: []any{repository, r.State, last.CreatedAt, last.CreatedAt, last.Number}})
 		}
 	}
-	for _, issue := range page.Issues {
-		if err := saveIssue(ctx, db, r.Repo, issue, false); err != nil {
-			return err
-		}
+	for i, issue := range page.Issues {
+		stmts = append(stmts, mergedRecord(r.Repo, issue, false, existing[keys[i]]).statement())
 	}
 	key := repository + ":" + r.State
 	var last Issue
@@ -256,8 +290,9 @@ func savePage(ctx context.Context, db *sqlite.DB, r FetchRequest, page IssuePage
 			}
 		}
 	}
-	_, err := db.Execute(ctx, `INSERT OR REPLACE INTO issue_pages (key, repository, state, cursor, has_next, oldest_created, oldest_number) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		key, repository, r.State, cursor, b2i(hasNext), oldestCreated, oldestNumber)
+	stmts = append(stmts, sqlite.Statement{SQL: `INSERT OR REPLACE INTO issue_pages (key, repository, state, cursor, has_next, oldest_created, oldest_number) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		Args: []any{key, repository, r.State, cursor, b2i(hasNext), oldestCreated, oldestNumber}})
+	_, err = db.Transaction(ctx, stmts)
 	return err
 }
 
@@ -309,18 +344,41 @@ func storeIssuePage(r FetchRequest, page IssuePage, complete bool) (IssuePage, e
 	if noCache() || cancelled(r.read.ctx) {
 		return page, nil
 	}
-	if err := withTransaction(func(ctx context.Context, db *sqlite.DB) error { return savePage(ctx, db, r, page, complete) }); err != nil {
+	db, err := database()
+	if err != nil {
 		return IssuePage{}, err
 	}
-	db, _ := database()
-	return issuePage(context.Background(), db, r)
+	dbWrite.Lock()
+	defer dbWrite.Unlock()
+	ctx := context.Background()
+	if err := savePage(ctx, db, r, page, complete); err != nil {
+		return IssuePage{}, err
+	}
+	return issuePage(ctx, db, r)
 }
 
 func storeIssueBody(r DetailRequest, issue Issue) error {
 	if noCache() || cancelled(r.read.ctx) {
 		return nil
 	}
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error { return saveIssue(ctx, db, r.Repo, issue, true) })
+	return writeIssue(r.Repo, issue, true)
+}
+
+// writeIssue stores issue, keeping metadata a newer write already stored.
+func writeIssue(repo Repository, issue Issue, bodyLoaded bool) error {
+	db, err := database()
+	if err != nil {
+		return err
+	}
+	dbWrite.Lock()
+	defer dbWrite.Unlock()
+	ctx := context.Background()
+	previous, err := loadStoredIssue(ctx, db, storageRepository(repo, issue.Kind)+"#"+itoa(issue.Number))
+	if err != nil {
+		return err
+	}
+	_, err = db.Transaction(ctx, []sqlite.Statement{mergedRecord(repo, issue, bodyLoaded, previous).statement()})
+	return err
 }
 
 func readIssueBody(r DetailRequest) (Issue, bool) {
@@ -347,20 +405,25 @@ func storeClosedItem(repo Repository, issue Issue) error {
 	if noCache() {
 		return nil
 	}
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		repository := storageRepository(repo, issue.Kind)
-		previous, err := loadStoredIssue(ctx, db, repository+"#"+itoa(issue.Number))
-		if err != nil {
-			return err
-		}
-		if err := saveIssue(ctx, db, repo, issue, true); err != nil {
-			return err
-		}
-		if previous != nil && previous.state == "OPEN" {
-			_, err = db.Execute(ctx, `UPDATE repositories SET open_count = MAX(0, open_count - 1), closed_count = closed_count + 1 WHERE key = ?`, repository)
-		}
+	db, err := database()
+	if err != nil {
 		return err
-	})
+	}
+	dbWrite.Lock()
+	defer dbWrite.Unlock()
+	ctx := context.Background()
+	repository := storageRepository(repo, issue.Kind)
+	previous, err := loadStoredIssue(ctx, db, repository+"#"+itoa(issue.Number))
+	if err != nil {
+		return err
+	}
+	stmts := []sqlite.Statement{mergedRecord(repo, issue, true, previous).statement()}
+	if previous != nil && previous.state == "OPEN" {
+		stmts = append(stmts, sqlite.Statement{SQL: `UPDATE repositories SET open_count = MAX(0, open_count - 1), closed_count = closed_count + 1 WHERE key = ?`,
+			Args: []any{repository}})
+	}
+	_, err = db.Transaction(ctx, stmts)
+	return err
 }
 
 type ChatgptReview struct {
@@ -376,10 +439,8 @@ func storeGuide(key string, g *guide) error {
 	if err != nil {
 		return err
 	}
-	return withTransaction(func(ctx context.Context, db *sqlite.DB) error {
-		_, err := db.Execute(ctx, `INSERT OR REPLACE INTO guides (key, guide, written) VALUES (?, ?, ?)`, key, string(data), time.Now().UnixMilli())
-		return err
-	})
+	return writeStatements([]sqlite.Statement{{SQL: `INSERT OR REPLACE INTO guides (key, guide, written) VALUES (?, ?, ?)`,
+		Args: []any{key, string(data), time.Now().UnixMilli()}}})
 }
 
 func readGuide(key string) (*guide, error) {
@@ -401,4 +462,79 @@ func readGuide(key string) (*guide, error) {
 // guideKey names a pull request's guide at a head commit.
 func guideKey(repo Repository, number int, head string) string {
 	return repo.lower() + "#" + itoa(number) + "@" + head
+}
+
+func discussionKey(r DetailRequest) string {
+	return storageRepository(r.Repo, r.Kind) + "#" + itoa(r.Number)
+}
+
+// storeDiscussion keeps a discussion's comments, so opening it again shows
+// them at once while a fresh read replaces them.
+func storeDiscussion(r DetailRequest, d IssueDetail) error {
+	if noCache() || cancelled(r.read.ctx) {
+		return nil
+	}
+	data, err := json.Marshal(d.Comments)
+	if err != nil {
+		return err
+	}
+	return writeStatements([]sqlite.Statement{{
+		SQL:  `INSERT OR REPLACE INTO discussions (key, comments, cursor, has_next, count) VALUES (?, ?, ?, ?, ?)`,
+		Args: []any{discussionKey(r), string(data), d.Cursor, b2i(d.HasNext), d.Issue.Comments},
+	}})
+}
+
+func readDiscussion(r DetailRequest) (IssueDetail, bool) {
+	if noCache() {
+		return IssueDetail{}, false
+	}
+	db, err := database()
+	if err != nil {
+		return IssueDetail{}, false
+	}
+	rows, err := db.Query(context.Background(), `SELECT comments, cursor, has_next, count FROM discussions WHERE key = ?`, discussionKey(r))
+	if err != nil || len(rows.Values) == 0 {
+		return IssueDetail{}, false
+	}
+	var comments []Comment
+	if json.Unmarshal([]byte(str(rows.Values[0][0])), &comments) != nil {
+		return IssueDetail{}, false
+	}
+	return IssueDetail{Issue: Issue{Number: r.Number, Kind: r.Kind, Comments: num(rows.Values[0][3])},
+		Comments: comments, Cursor: str(rows.Values[0][1]), HasNext: boolean(rows.Values[0][2])}, true
+}
+
+// diffCacheLimit bounds the diff text kept per pull request.
+const diffCacheLimit = 4 << 20
+
+func diffCacheKey(repo Repository, number int) string {
+	return storageRepository(repo, KindPRs) + "#" + itoa(number)
+}
+
+// storeDiffCache keeps a pull request's diff at head, so its files show at
+// once the next time that commit is opened.
+func storeDiffCache(repo Repository, number int, head, text string) error {
+	if noCache() || head == "" || text == "" || len(text) > diffCacheLimit {
+		return nil
+	}
+	return writeStatements([]sqlite.Statement{{
+		SQL:  `INSERT OR REPLACE INTO diffs (key, head, diff) VALUES (?, ?, ?)`,
+		Args: []any{diffCacheKey(repo, number), head, text},
+	}})
+}
+
+// readDiffCache returns the diff stored for head, and nothing for another commit.
+func readDiffCache(repo Repository, number int, head string) (string, bool) {
+	if noCache() || head == "" {
+		return "", false
+	}
+	db, err := database()
+	if err != nil {
+		return "", false
+	}
+	rows, err := db.Query(context.Background(), `SELECT head, diff FROM diffs WHERE key = ?`, diffCacheKey(repo, number))
+	if err != nil || len(rows.Values) == 0 || str(rows.Values[0][0]) != head {
+		return "", false
+	}
+	return str(rows.Values[0][1]), true
 }

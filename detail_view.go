@@ -372,14 +372,24 @@ func (a *App) discussionCard(c *ui.Context, d discussion) {
 	})
 }
 
+var timestampCache = map[string]string{}
+
 // formatTimestamp is a GitHub timestamp in the local time, as GitHub's
 // tooltips show it: Nov 4, 2026, 12:52 PM.
 func formatTimestamp(at string) string {
-	t, err := time.Parse(time.RFC3339, at)
+	if formatted, ok := timestampCache[at]; ok {
+		return formatted
+	}
+	t, err := parseRFC3339(at)
 	if err != nil {
 		return at
 	}
-	return t.Local().Format("Jan 2, 2006, 3:04 PM MST")
+	formatted := t.Local().Format("Jan 2, 2006, 3:04 PM MST")
+	if len(timestampCache) >= 2048 {
+		clear(timestampCache)
+	}
+	timestampCache[at] = formatted
+	return formatted
 }
 
 var reactionEmoji = map[string]string{"THUMBS_UP": "👍", "THUMBS_DOWN": "👎", "LAUGH": "😄", "HOORAY": "🎉", "CONFUSED": "😕", "HEART": "❤️", "ROCKET": "🚀", "EYES": "👀"}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -641,17 +642,34 @@ func ciCountArgs(repo Repository, status string) ([]string, error) {
 
 func fetchCICounts(ctx context.Context, repo Repository) (inProgress, queued int, err error) {
 	counts := [2]int{}
+	errs := [2]error{}
+	var wg sync.WaitGroup
 	for i, status := range []string{"in_progress", "queued"} {
-		args, err := ciCountArgs(repo, status)
-		if err != nil {
-			return 0, 0, err
-		}
-		out, err := runGH(ctx, args...)
-		if err != nil {
-			return 0, 0, err
-		}
-		if counts[i], err = strconv.Atoi(out); err != nil {
-			return 0, 0, fmt.Errorf("GitHub returned an unreadable run count: %q", out)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			args, e := ciCountArgs(repo, status)
+			if e != nil {
+				errs[i] = e
+				return
+			}
+			out, e := runGH(ctx, args...)
+			if e != nil {
+				errs[i] = e
+				return
+			}
+			n, e := strconv.Atoi(out)
+			if e != nil {
+				errs[i] = fmt.Errorf("GitHub returned an unreadable run count: %q", out)
+				return
+			}
+			counts[i] = n
+		}()
+	}
+	wg.Wait()
+	for _, e := range errs {
+		if e != nil {
+			return 0, 0, e
 		}
 	}
 	return counts[0], counts[1], nil

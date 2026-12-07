@@ -21,9 +21,9 @@ var (
 func (a *App) screen() string {
 	switch {
 	case a.activeIssue > 0 && a.diffVisible:
-		return fmt.Sprintf("diff_%d", a.activeIssue)
+		return "diff_" + itoa(a.activeIssue)
 	case a.activeIssue > 0:
-		return fmt.Sprintf("detail_%s_%d", a.kind.key(), a.activeIssue)
+		return "detail_" + a.kind.key() + "_" + itoa(a.activeIssue)
 	case a.inboxShown:
 		return "inbox"
 	}
@@ -277,10 +277,7 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 }
 
 func (a *App) diffControls(c *ui.Context) {
-	anyOpen := false
-	for _, f := range a.diffFiles {
-		anyOpen = anyOpen || !a.folded(f)
-	}
+	anyOpen := a.diffLoaded && len(a.diffFiles) > 0 && a.layoutDiff().openFiles > 0
 	svg, tip := iconUnfold, "Expand all files"
 	if anyOpen {
 		svg, tip = iconFold, "Collapse all files"
@@ -354,7 +351,8 @@ func (a *App) densityControl(c *ui.Context, group string) {
 }
 
 func segmentedIcons(c *ui.Context, group string, selected *int, label string, icons []*ui.SVG, names []string) {
-	widths := make([]float32, len(icons))
+	var widthsBuf [4]float32
+	widths := widthsBuf[:len(icons)]
 	for i := range widths {
 		widths[i] = 30
 	}

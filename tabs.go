@@ -263,7 +263,7 @@ func (w *Workspace) toggleFavorite(repo Repository) {
 // choose among the tabs while one has the focus.
 func (a *App) tabStrip(c *ui.Context, pal *palette) {
 	w := a.ws
-	ui.Row(c).Height(headerH+cardGap).Shrink(0).Padding(0, 0, 0, cardRadius).AlignItems(ui.End).ZIndex(1).DragWindow().Children(func() {
+	ui.Row(c).Height(headerH+cardGap).Shrink(0).Padding(0, 0, 0, cardRadius+tabFlare).AlignItems(ui.End).ZIndex(1).DragWindow().Children(func() {
 		tabs := ui.TabsBase(c, &w.active, len(w.tabs))
 		focused := tabs.List.FocusWithin()
 		tabs.List.Shrink(1).MinWidth(0).Label("Repositories").OnChange(func() {
@@ -404,6 +404,9 @@ func (a *App) retire() {
 
 // tabsKey names the repositories open in tabs, for the palette's cache.
 func (a *App) tabsKey() string {
+	if len(a.ws.tabs) == 1 {
+		return a.ws.tabs[0].repo.Owner + "/" + a.ws.tabs[0].repo.Name
+	}
 	var b strings.Builder
 	for _, t := range a.ws.tabs {
 		b.WriteString(t.repo.lower())
