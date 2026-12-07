@@ -71,16 +71,20 @@ func (a *App) sidebar(c *ui.Context, pal *palette) {
 			a.repositoryHeader(c, pal)
 			a.navigation(c, pal)
 		})
+		a.ws.updateBanner(c, pal)
 		a.sidebarFooter(c, pal)
 	})
 }
 
-// repositoryHeader names the repository; a click switches to another.
+// repositoryHeader names the repository, a long owner giving way to the
+// name; a click switches to another. Its tip goes below it, clear of the
+// window's controls above.
 func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 	url := a.repo.url()
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 		h := ui.ButtonBase(c.Key("repo")).Grow(1).MinWidth(0).Height(30).Padding(0, 8, 0, rowInset).Gap(4).Radius(8).AlignItems(ui.Center).
-			Justify(ui.Start).Label("Switch repository").Tooltip(a.repo.String() + " · Switch repository" + a.hint("repository"))
+			Justify(ui.Start).Label("Switch repository")
+		tipBelow(c, h, a.repo.String()+"\nSwitch repository"+a.hint("repository"))
 		h.Background(h.AnimateColor("bg", either(h.Hovered(), pal.rowHover, ui.Transparent), quick))
 		h.ContextMenu(func(m *ui.Menu) {
 			if m.Item("Switch Repository…").Chosen() {
@@ -97,18 +101,31 @@ func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
 		})
 		h.OnClick(a.openRepositoryPicker).Children(func() {
 			ui.Row(c).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
-				ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Shrink(0)
+				ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(100).MinWidth(0)
+				ui.Text(c, a.repo.Name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 			ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
 			ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
 		})
 		starred := a.ws.isFavorite(a.repo)
-		star := iconButton(c, either(starred, iconStarFilled, iconStar), either(starred, "Remove from favorites", "Add to favorites")).Shrink(0)
+		star := iconButton(c, either(starred, iconStarFilled, iconStar), "").Shrink(0).Label(either(starred, "Remove from favorites", "Add to favorites"))
+		tipBelow(c, star, either(starred, "Remove from favorites", "Add to favorites")+a.hint("favorite"))
 		if starred {
 			star.TextColor(pal.attention)
 		}
 		star.OnClick(func() { a.ws.toggleFavorite(a.repo) })
+	})
+}
+
+// tipBelow is a tooltip under anchor, for controls near the window's top
+// edge, where one above would sit under the traffic lights.
+func tipBelow(c *ui.Context, anchor ui.Element, text string) {
+	pal := paletteFor(c)
+	ui.TooltipBase(c, anchor, func(tip ui.Element) {
+		tip.MaxWidth(320).Padding(5, 8).Radius(5).Background(pal.text).TextColor(pal.card).FontSize(12).
+			Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
+		tip.Children(func() { ui.Text(c, text) })
+		tip.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0, 0, 0)
 	})
 }
 

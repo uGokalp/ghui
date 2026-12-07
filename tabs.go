@@ -74,6 +74,7 @@ type Workspace struct {
 
 	inbox   inboxState
 	welcome welcomeState
+	update  updateState
 	// guides are the pull requests' guides, by guideKey; guideAgent is
 	// the agent writing them, the first installed when empty.
 	guides     map[string]*guideJob
@@ -352,8 +353,8 @@ func (a *App) tab(c *ui.Context, pal *palette, tabs ui.TabsParts, i int, t *App,
 			}
 			ui.Icon(c, icon).Size(13, 13).TextColor(color).Shrink(0)
 			ui.Row(c).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, t.repo.Owner+"/").FontSize(12.5).TextColor(pal.textFaint).SingleLine().Shrink(1).MinWidth(0)
-				name := ui.Text(c, t.repo.Name).FontSize(12.5).FontWeight(600).SingleLine().Shrink(0)
+				ui.Text(c, t.repo.Owner+"/").FontSize(12.5).TextColor(pal.textFaint).SingleLine().Shrink(100).MinWidth(0)
+				name := ui.Text(c, t.repo.Name).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				name.TextColor(either(on, pal.text, pal.textMuted))
 			})
 		})

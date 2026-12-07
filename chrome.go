@@ -228,7 +228,7 @@ func (a *App) toolbar(c *ui.Context, pal *palette) {
 				title = "Pull requests"
 			}
 			ui.Text(c, title).FontSize(14).FontWeight(650).SingleLine().Shrink(0)
-			ui.Text(c, a.repo.String()).FontSize(12.5).TextColor(pal.textMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, a.repo.String()).FontSize(12.5).TextColor(pal.textMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			a.stateTabs(c)
 		default:
 			issue := a.detail.Issue
