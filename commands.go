@@ -111,6 +111,19 @@ var commands = func() []*command {
 		{id: "palette", group: groupGeneral, title: "Command palette", words: "search commands find anything",
 			menuTitle: "Command Palette…", unlisted: true,
 			icon: iconSearch, keys: []Binding{key(cmd, ui.KeyK), key(cmdShift, ui.KeyP)}, run: (*App).togglePalette},
+		{id: "update", group: groupGeneral, title: "Check for updates…", menuTitle: "Check for Updates…", words: "upgrade version release install new",
+			icon: iconRefresh, label: func(a *App) string {
+				if v := a.ws.updateAvailable(); v != "" {
+					return "Update to ghui " + v
+				}
+				return "Check for updates…"
+			}, run: func(a *App) {
+				if a.ws.updateAvailable() != "" {
+					a.ws.installUpdate()
+					return
+				}
+				a.ws.checkForUpdates(true)
+			}},
 		{id: "settings", group: groupGeneral, title: "Settings…", words: "preferences options", icon: iconSettings,
 			keys: []Binding{key(cmd, ui.KeyComma)}, run: func(a *App) { a.ws.openSettings(settingsGeneral) }},
 		{id: "shortcuts", group: groupGeneral, title: "Keyboard shortcuts", menuTitle: "Keyboard Shortcuts…", words: "keybindings keys hotkeys settings", icon: iconKeyboard,

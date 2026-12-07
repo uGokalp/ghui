@@ -28,6 +28,10 @@ Requires a Mac with Apple silicon (M1 or later).
    only offers **Done**, open **System Settings → Privacy & Security** and
    click **Open Anyway** next to ghui. After that it opens normally.
 
+ghui checks for a new release at launch; when there is one, **Update** in the
+sidebar (or **ghui → Check for Updates…**, or Settings) downloads it,
+replaces the app and starts it again.
+
 The first launch asks for a repository: type `owner/repo` or paste a GitHub
 URL, or pick one of your account's. Later launches reopen your tabs.
 

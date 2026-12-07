@@ -28,6 +28,10 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 - `main.go`: arguments, `--check`, the menu, the window, deep links (`ghui://`).
   A launch without arguments reopens the last tabs; the first shows
   `welcome.go`'s repository picker, the window's view while it has no tab.
+- `update.go`: updates from this repository's GitHub releases: a check at
+  launch and on request, and installing the newest `-arm64.dmg` over the
+  running bundle (`gh release download`, `hdiutil`, `ditto`), then
+  `mygo.App.Relaunch`. The sidebar's banner and Settings offer it.
 - `app.go`: `App`, all state and its transitions (lists, detail, writes,
   references, CI, ChatGPT review). Only the main thread touches it.
 - `issues.go`, `detail.go`: GraphQL queries and decoding, progressive fetches.

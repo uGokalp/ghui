@@ -356,8 +356,11 @@ func (a *App) generalSettings(c *ui.Context, pal *palette) {
 			settingRow(c, pal, "Whitespace", "Show or hide lines whose only change is whitespace"+a.hint("files.whitespace")+".", true, func() {
 				a.whitespaceControl(c, "set_whitespace")
 			})
-			settingRow(c, pal, "Guide agent", "The coding agent's CLI that writes guided reviews; Automatic uses the first installed.", false, func() {
+			settingRow(c, pal, "Guide agent", "The coding agent's CLI that writes guided reviews; Automatic uses the first installed.", true, func() {
 				a.guideAgentControl(c)
+			})
+			settingRow(c, pal, "Updates", a.ws.versionDetail(), false, func() {
+				a.ws.updateButton(c)
 			})
 		})
 	})

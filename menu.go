@@ -30,7 +30,7 @@ func (w *Workspace) menu() *mygo.Menu {
 		items[id] = it
 		return it
 	}
-	app := []*mygo.MenuItem{{Role: mygo.RoleAbout}, mygo.Separator(), item("settings"), item("shortcuts"), mygo.Separator(),
+	app := []*mygo.MenuItem{{Role: mygo.RoleAbout}, item("update"), mygo.Separator(), item("settings"), item("shortcuts"), mygo.Separator(),
 		{Role: mygo.RoleServices}, mygo.Separator(), {Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide},
 		mygo.Separator(), {Role: mygo.RoleQuit}}
 	bar := []*mygo.MenuItem{{Role: mygo.RoleAppMenu, Submenu: app}}

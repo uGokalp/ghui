@@ -153,6 +153,7 @@ func run(dest *GithubDestination, startURL string, state workspaceState, stateEr
 			Content:        ui.View(w.view),
 		})
 		w.startInboxFetch()
+		w.checkForUpdates(false)
 		switch {
 		case dest == nil:
 			w.loadAccountRepositories()
