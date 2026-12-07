@@ -33,8 +33,15 @@ func labelPill(c *ui.Context, l Label) ui.Element {
 		}
 		labelColorCache[idx][l.Color] = entry
 	}
-	return ui.Text(c, l.Name).FontSize(11.5).FontWeight(600).SingleLine().Padding(0, 7).Height(20).Radius(10).
-		Background(entry.bg).Border(1, entry.border).TextColor(entry.text).Shrink(0)
+	return centeredBadge(c, 20, 7).Radius(10).Background(entry.bg).Border(1, entry.border).Children(func() {
+		ui.Text(c, l.Name).FontSize(11.5).FontWeight(600).TextColor(entry.text).SingleLine()
+	})
+}
+
+// centeredBadge is a pill of a fixed height whose text centers in it; a
+// text given the height itself sits at its top.
+func centeredBadge(c *ui.Context, height, padding float32) ui.Element {
+	return ui.Row(c).Height(height).Padding(0, padding).AlignItems(ui.Center).Shrink(0)
 }
 
 // legible moves a color toward white in the dark, or black in the light,
@@ -82,8 +89,9 @@ func associationBadge(c *ui.Context, association string) {
 // member beside their name.
 func outlineBadge(c *ui.Context, name string) {
 	pal := paletteFor(c)
-	ui.Text(c, name).FontSize(10.5).FontWeight(500).TextColor(pal.textMuted).SingleLine().Padding(0, 6).Height(17).
-		Radius(9).Border(1, pal.textFaint.Alpha(0.5)).Shrink(0)
+	centeredBadge(c, 17, 6).Radius(9).Border(1, pal.textFaint.Alpha(0.5)).Children(func() {
+		ui.Text(c, name).FontSize(10.5).FontWeight(500).TextColor(pal.textMuted).SingleLine()
+	})
 }
 
 // reviewBadge is the review's verdict, when there is one.
