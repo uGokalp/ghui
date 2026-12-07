@@ -1,6 +1,6 @@
 # ghui
 
-A native macOS app for browsing and reviewing a GitHub repository's pull
+A native macOS app (Apple silicon) for browsing and reviewing a GitHub repository's pull
 requests and issues. Written in Go with [MyGo](https://github.com/egoist/mygo)'s
 UI, drawn on the GPU: no webview, one small binary. Everything goes through
 the [GitHub CLI](https://cli.github.com), so private repositories your
@@ -16,6 +16,8 @@ for GitHub.
 | ![A pull request's conversation](docs/detail.png) | ![A pull request's diff](docs/diff.png) | ![The dark theme](docs/dark.png) |
 
 ## Install
+
+Requires a Mac with Apple silicon (M1 or later).
 
 1. Install the GitHub CLI and sign in: `brew install gh && gh auth login`.
 2. Download `ghui-*.dmg` from the
@@ -91,7 +93,7 @@ just test                   # vet and tests; views run headless
 just shots                  # PNGs of the views with live data, in build/shots
 just app                    # ghui.app and a .dmg in build/
 just install                # ghui.app into ~/Applications, ghui into ~/.local/bin
-just release                # a universal .dmg, uploaded as a GitHub release
+just release                # an Apple silicon .dmg, uploaded as a GitHub release
 ```
 
 `AGENTS.md` describes the code, for people and coding agents.

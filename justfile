@@ -51,10 +51,10 @@ install: app
     ln -sf ~/Applications/ghui.app/Contents/MacOS/ghui ~/.local/bin/ghui
     @echo "ghui is $(command -v ghui || echo '~/.local/bin/ghui: add ~/.local/bin to PATH')"
 
-# Build a universal ghui.app and upload its .dmg as the GitHub release of mygo.json's version
+# Build ghui.app for Apple silicon and upload its .dmg as the GitHub release of mygo.json's version
 release: native
-    go tool mygo build -platform darwin/universal
-    gh release create v$(sed -n 's/.*"version": "\(.*\)".*/\1/p' mygo.json) build/darwin-universal/*.dmg --generate-notes
+    go tool mygo build -platform darwin/arm64
+    gh release create v$(sed -n 's/.*"version": "\(.*\)".*/\1/p' mygo.json) build/darwin-arm64/*.dmg --generate-notes
 
 clean:
     rm -rf build

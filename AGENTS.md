@@ -15,7 +15,7 @@ just shots            # PNGs of the list, detail and diff views with live data
 just check vlang/v    # fetch one page without a window
 just app              # ghui.app and a .dmg in build/
 just install          # ghui.app into ~/Applications, and ~/.local/bin/ghui
-just release          # a universal .dmg, uploaded as the version's GitHub release
+just release          # an Apple silicon .dmg, uploaded as the version's GitHub release
 just trace vlang/v    # run, logging frames over 30 ms to build/frames.log
 just perf 31692       # scroll a large PR's diff headlessly, slowest frames
 ```
