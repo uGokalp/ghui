@@ -6,11 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
-func savePNG(t *testing.T, tt *ui.Tester, name string) {
+func savePNG(t *testing.T, tt tester, name string) {
 	f, _ := os.Create(filepath.Join(os.Getenv("SNAP"), name))
 	defer f.Close()
 	png.Encode(f, tt.Image())
@@ -30,7 +31,7 @@ func TestScreenshots(t *testing.T) {
 		}
 		a.issues, a.openCount, a.closedCount, a.loadedState, a.hasNext = page.Issues, page.OpenCount, page.ClosedCount, "OPEN", true
 		a.ciCountsKnown = true
-		tt := ui.NewTester(a.view, 1440, 860)
+		tt := newTester(a.view, 1440, 860)
 		tt.Frame()
 		savePNG(t, tt, kind.key()+"_list.png")
 		if kind == KindPRs {
@@ -43,12 +44,12 @@ func TestScreenshots(t *testing.T) {
 			savePNG(t, tt, "dark_tabs.png")
 			tt.SetDark(false)
 		}
-		a.listState().ScrollTo(4, ui.Start)
+		a.listState().ScrollTo(4, s.Start)
 		tt.Frame()
 		tt.Advance(1e9)
 		tt.Frame()
 		savePNG(t, tt, kind.key()+"_list_scrolled.png")
-		a.listState().ScrollTo(0, ui.Start)
+		a.listState().ScrollTo(0, s.Start)
 		a.ws.density = 1
 		tt.Frame()
 		tt.Frame()
@@ -119,7 +120,7 @@ func TestTabsScreenshot(t *testing.T) {
 	a.issues, a.openCount, a.closedCount, a.loadedState, a.hasNext = page.Issues, page.OpenCount, page.ClosedCount, "OPEN", true
 	a.openCounts[KindPRs], a.openCounts[KindIssues] = page.OpenCount, 80
 	a.ciCountsKnown = true
-	tt := ui.NewTester(w.view, 1440, 860)
+	tt := newTester(w.view, 1440, 860)
 	tt.Frame()
 	tt.Advance(1e9)
 	tt.Frame()

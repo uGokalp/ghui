@@ -2,9 +2,11 @@ package main
 
 import (
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -22,13 +24,12 @@ const (
 )
 
 var (
-	colorAdded       = ui.Hex("#0dbe4e")
-	colorDeleted     = ui.Hex("#ff2e3f")
-	colorModified    = ui.Hex("#d4a72c")
-	colorGeneratedFg = ui.Hex("#c56e0e")
+	colorAdded       = s.Hex("#0dbe4e")
+	colorDeleted     = s.Hex("#ff2e3f")
+	colorModified    = s.Hex("#d4a72c")
+	colorGeneratedFg = s.Hex("#c56e0e")
 	colorGeneratedBg = colorGeneratedFg.Alpha(0.14)
-	colorWhite       = ui.Hex("#ffffff")
-	summaryRowKeyAny = any(diffRowKey{})
+	colorWhite       = s.Hex("#ffffff")
 )
 
 type diffAnnotationCache struct {
@@ -69,8 +70,6 @@ type diffFile struct {
 	// rawAdded and rawGone count the lines GitHub's patch changes, whatever
 	// whitespace hides, to tell a file changed since it was viewed.
 	rawAdded, rawGone int
-	headerKeyAny      any
-	diffKeyAny        any
 	annCache          diffAnnotationCache
 }
 
@@ -87,6 +86,7 @@ func (f *diffFile) patchLines() patchLines {
 type diffLayout struct {
 	version     int
 	rows        []diffRow
+	items       []diffItem
 	heads       []int
 	viewed      int
 	openFiles   int
@@ -146,8 +146,6 @@ func newShownDiffFile(raw editor.FilePatch, hideSpace bool) *diffFile {
 		f.statText = "+" + compactCount(f.added) + " -" + compactCount(f.gone)
 		f.linesTip = strconv.Itoa(f.added) + " lines added, " + strconv.Itoa(f.gone) + " removed"
 	}
-	f.headerKeyAny = diffRowKey{f.name, false}
-	f.diffKeyAny = diffRowKey{f.name, true}
 	f.generated = generated(f.name)
 	f.startsFolded = f.binary() || f.spaceOnly || f.generated || f.added+f.gone > foldedLines
 	return f
@@ -227,15 +225,18 @@ func (a *App) layoutDiff() *diffLayout {
 		return l
 	}
 	l.version, l.viewed, l.openFiles, l.added, l.gone = a.diffVersion, 0, 0, 0, 0
-	// Fresh slices: the lists' Key and Header closures keep the previous ones.
+	// Fresh slices: the lists tell a change of them by their identity.
 	l.heads = make([]int, len(a.diffFiles))
 	l.rows = make([]diffRow, 1, 1+2*len(a.diffFiles))
 	l.rows[0] = diffRow{file: -1}
+	l.items = make([]diffItem, 1, cap(l.rows))
 	for i, f := range a.diffFiles {
 		l.heads[i] = len(l.rows)
 		l.rows = append(l.rows, diffRow{file: i})
+		l.items = append(l.items, diffItem{f: f})
 		if !a.folded(f) {
 			l.rows = append(l.rows, diffRow{file: i, diff: true})
+			l.items = append(l.items, diffItem{f: f, diff: true})
 			l.openFiles++
 		}
 		if a.viewed(f) {
@@ -271,7 +272,7 @@ func (a *App) revealFile(i int) {
 	}
 	_, heads := a.diffRows()
 	a.diffFocus = a.diffFiles[i].name
-	a.diffList.ScrollTo(heads[i], ui.Start)
+	a.diffList.ScrollTo(heads[i], s.Start)
 }
 
 func (a *App) setAllFolded(fold bool) {
@@ -312,7 +313,7 @@ func (a *App) showDiff() {
 // back to its files shows them at once.
 type recentDiff struct {
 	patches []editor.FilePatch
-	list    ui.ListState
+	list    *place
 }
 
 const maxRecentDiffs = 6
@@ -349,7 +350,7 @@ func (a *App) startDiffFetch() {
 		a.diffFiles, a.diffPatches, a.diffLoaded, a.diffFocus, a.diffFilter = nil, nil, false, "", ""
 		a.lineDraft = nil
 		a.resetGuideStop()
-		a.diffList, a.diffFileList = ui.ListState{}, ui.ListState{}
+		a.diffList, a.diffFileList = newPlace(), newPlace()
 		clear(a.diffClosedDirs)
 		a.diffChanged()
 	}
@@ -463,7 +464,27 @@ func (a *App) dropDiff() {
 	a.diffVisible, a.diffLoading, a.diffFor = false, false, 0
 }
 
-func statusLetter(status string) (string, ui.Color) {
+// diffItem is a row of the diff's list: the pull request's summary (no
+// file), a file's header, or its diff.
+type diffItem struct {
+	f    *diffFile
+	diff bool
+}
+
+func (it diffItem) key() diffRowKey {
+	if it.f == nil {
+		return diffRowKey{}
+	}
+	return diffRowKey{it.f.name, it.diff}
+}
+
+// sameSlice tells a slice made again from one kept: what is derived is
+// cached, and made anew, in a fresh slice, only as it changes.
+func sameSlice[T any](a, b []T) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+func statusLetter(status string) (string, s.Color) {
 	switch status {
 	case "added":
 		return "A", colorAdded
@@ -475,105 +496,151 @@ func statusLetter(status string) (string, ui.Color) {
 	return "M", colorModified
 }
 
-func lineCounts(c *ui.Context, added, gone int, size float32) {
-	pal := paletteFor(c)
-	ui.Row(c).Gap(6).Shrink(0).Children(func() {
-		ui.Text(c, "+"+formatCount(added)).Font(codeFont).FontSize(size).FontWeight(600).TextColor(pal.addText)
-		ui.Text(c, "−"+formatCount(gone)).Font(codeFont).FontSize(size).FontWeight(600).TextColor(pal.delText)
+func lineCounts(added, gone int, size float32) {
+	countsRow("+"+formatCount(added), "−"+formatCount(gone), size)
+}
+
+// liveLineCounts is lineCounts of counts following the state.
+func liveLineCounts(counts func() (added, gone int), size float32) {
+	countsRow(live(func() string { n, _ := counts(); return "+" + formatCount(n) }),
+		live(func() string { _, n := counts(); return "−" + formatCount(n) }), size)
+}
+
+func countsRow[T ui.StringValue](added, gone T, size float32) {
+	pal := paletteFor()
+	ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
+		ui.Text(added).Style(s.Font(codeFont), s.FontSize(size), s.FontWeight(600), s.TextColor(pal.addText))
+		ui.Text(gone).Style(s.Font(codeFont), s.FontSize(size), s.FontWeight(600), s.TextColor(pal.delText))
 	})
 }
 
 // ---- The diff's main area ----
 
-func (a *App) diffView(c *ui.Context, pal *palette) {
-	if a.diffLoaded && a.diffHidesSpace != (a.ws.whitespace == 1) {
-		a.setDiffFiles(a.diffPatches)
+type diffScreen int
+
+const (
+	diffBlank diffScreen = iota
+	diffEmpty
+	diffShown
+	diffSpinner
+	diffGuide
+)
+
+func (a *App) diffScreen() diffScreen {
+	switch {
+	case a.guideShown && a.diffLoaded && len(a.diffFiles) > 0:
+		return diffGuide
+	case a.diffLoaded && len(a.diffFiles) == 0:
+		return diffEmpty
+	case a.diffLoaded:
+		return diffShown
+	case a.diffLoading:
+		return diffSpinner
 	}
-	if a.guideShown && a.diffLoaded && len(a.diffFiles) > 0 {
-		ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(pal.diffBg).Children(func() { a.guideView(c, pal) })
-		return
-	}
-	ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(pal.diffBg).Children(func() {
-		if a.diffError != "" {
-			ui.Column(c).Padding(12, 14, 0).Children(func() { notice(c, "Diff could not be loaded: "+a.diffError) })
+	return diffBlank
+}
+
+func (a *App) diffView(pal *palette) {
+	ui.Watch(live(func() bool { return a.diffLoaded && a.diffHidesSpace != (a.ws.whitespace == 1) }), func(stale, _ bool) {
+		if stale {
+			act(func() { a.setDiffFiles(a.diffPatches) })
 		}
-		switch {
-		case a.diffLoaded && len(a.diffFiles) == 0:
-			ui.Column(c).Grow(1).Center().Children(func() {
-				ui.Text(c, "No changes in this pull request.").FontSize(14).TextColor(pal.textMuted)
+	})
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Background(pal.diffBg)).Children(func() {
+		on(a.diffScreen, func(screen diffScreen) {
+			if screen == diffGuide {
+				a.guideView(pal)
+				return
+			}
+			when(func() bool { return a.diffError != "" }, func() {
+				ui.Column().Style(s.Padding(12, 14, 0)).Children(func() {
+					notice(live(func() string { return "Diff could not be loaded: " + a.diffError }))
+				})
 			})
-		case a.diffLoaded:
-			a.diffCards(c, pal)
-		case a.diffLoading:
-			ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Label("Loading changes") })
-		}
+			switch screen {
+			case diffEmpty:
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text("No changes in this pull request.").Style(s.FontSize(14), s.TextColor(pal.textMuted))
+				})
+			case diffShown:
+				a.diffCards(pal)
+			case diffSpinner:
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner().Label("Loading changes") })
+			}
+		})
 	})
 }
 
-func (a *App) diffCards(c *ui.Context, pal *palette) {
-	rows, _ := a.diffRows()
-	ls := &a.diffList
-	ls.Header = func(i int) bool { return rows[i].file >= 0 && !rows[i].diff }
-	ls.Key = func(i int) any {
-		r := rows[i]
-		if r.file < 0 {
-			return summaryRowKeyAny
+func (a *App) diffCards(pal *palette) {
+	items := ui.NewMemoFunc(live(func() []diffItem { return a.layoutDiff().items }), sameSlice[diffItem])
+	var list *ui.ListElement[diffItem, diffRowKey]
+	list = ui.List(items, diffItem.key, func(it diffItem, r ui.ListRow) {
+		switch {
+		case it.f == nil:
+			a.pullSummary(pal)
+		case it.diff:
+			a.fileDiff(pal, it.f)
+		default:
+			// The band above the header spaces the cards, and hides the
+			// lines scrolling under it while it is pinned.
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Stretch), s.Padding(12, 0, 0, 0), s.Background(pal.diffBg)).Children(func() {
+				a.fileHeader(pal, it.f, func() { list.ScrollTo(r.Index(), 0) })
+			})
 		}
-		f := a.diffFiles[r.file]
-		if r.diff {
-			return f.diffKeyAny
+	}).Header(func(it diffItem) bool { return it.f != nil && !it.diff }).
+		Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 14, 24))
+	list.ScrollbarInsets(s.Pad(diffHeaderHeight+12, 0, 0, 0))
+	// The sidebar's tree follows the file at the top as the list scrolls.
+	scroll := ui.NewScrollState()
+	list.TrackScroll(scroll)
+	shown := false
+	ui.Watch(func() int {
+		scroll.Y()
+		return a.currentFile()
+	}, func(int, int) {
+		if shown {
+			changed()
 		}
-		return f.headerKeyAny
-	}
-	ui.List(c.Key("diff_"+strconv.Itoa(a.activeIssue)), ls, len(rows), func(i int) {
-		r := rows[i]
-		if r.file < 0 {
-			a.pullSummary(c, pal)
-			return
-		}
-		f := a.diffFiles[r.file]
-		if r.diff {
-			a.fileDiff(c, pal, f)
-			return
-		}
-		// The band above the header spaces the cards, and hides the lines
-		// scrolling under it while it is pinned.
-		ui.Column(c).FillWidth().AlignItems(ui.Stretch).Padding(12, 0, 0, 0).Background(pal.diffBg).Children(func() {
-			a.fileHeader(c, pal, f, func() { ls.ScrollIntoView(i) })
-		})
-	}).Grow(1).MinHeight(0).Padding(0, 14, 24).ScrollbarInsets(diffHeaderHeight+12, 0, 0, 0)
+		shown = true
+	})
+	keepPlace(list, a.diffList)
 }
 
 // pullSummary is the card above the files: who wants to merge what.
-func (a *App) pullSummary(c *ui.Context, pal *palette) {
-	issue := a.detail.Issue
-	author := authorName(issue.Author)
-	ui.Row(c).Margin(12, 0, 0, 0).Padding(12, 16).Gap(12).AlignItems(ui.Center).Radius(cardRadius).
-		Background(pal.fileHeader).Border(1, pal.divider).Children(func() {
-		initial := "?"
-		if author != "" {
-			initial = strings.ToUpper(author[:1])
-		}
-		ui.Box(c).Size(34, 34).Radius(17).Center().Shrink(0).Background(avatarColor(author)).Children(func() {
-			ui.Text(c, initial).FontSize(14).FontWeight(650).TextColor(colorWhite)
+func (a *App) pullSummary(pal *palette) {
+	author := func() string { return authorName(a.detail.Issue.Author) }
+	ui.Row().Style(s.Margin(12, 0, 0, 0), s.Padding(12, 16), s.Gap(12), s.Align(s.Center), s.Radius(cardRadius), s.Background(pal.fileHeader), s.BorderWidth(1), s.BorderColor(pal.divider)).Children(func() {
+		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(17), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(color(func() s.Color { return avatarColor(author()) }))).Children(func() {
+			ui.Text(live(func() string {
+				if name := author(); name != "" {
+					return strings.ToUpper(name[:1])
+				}
+				return "?"
+			})).Style(s.FontSize(14), s.FontWeight(650), s.TextColor(colorWhite))
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, issue.Title).FontSize(14).FontWeight(650).SingleLine().Ellipsis("…").Tooltip(issue.Title)
-			meta := author + " wants to merge"
-			if issue.HeadRef != "" && issue.BaseRef != "" {
-				meta += " " + issue.HeadRef + " into " + issue.BaseRef
-			}
-			ui.Text(c, meta).FontSize(12).TextColor(pal.textMuted).SingleLine().Ellipsis("…")
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			title := live(func() string { return a.detail.Issue.Title })
+			ui.Text(title).Style(s.FontSize(14), s.FontWeight(650), s.SingleLine(true), s.Ellipsis("…")).Tooltip(title)
+			ui.Text(live(func() string {
+				issue := a.detail.Issue
+				meta := author() + " wants to merge"
+				if issue.HeadRef != "" && issue.BaseRef != "" {
+					meta += " " + issue.HeadRef + " into " + issue.BaseRef
+				}
+				return meta
+			})).Style(s.FontSize(12), s.TextColor(pal.textMuted), s.SingleLine(true), s.Ellipsis("…"))
 		})
-		files, added, gone := a.diffStats()
-		ui.Text(c, plural(files, "file")).FontSize(12).TextColor(pal.textMuted).Shrink(0)
-		ui.Row(c).Padding(4, 9).Radius(14).Background(pal.chip).Shrink(0).Children(func() { lineCounts(c, added, gone, 12) })
+		ui.Text(live(func() string { return plural(len(a.diffFiles), "file") })).Style(s.FontSize(12), s.TextColor(pal.textMuted), s.NoShrink(true))
+		ui.Row().Style(s.Padding(4, 9), s.Radius(14), s.Background(pal.chip), s.NoShrink(true)).Children(func() {
+			liveLineCounts(func() (int, int) { _, added, gone := a.diffStats(); return added, gone }, 12)
+		})
 	})
 }
 
-var avatarColors = []ui.Color{ui.Hex("#b45f8f"), ui.Hex("#6d5fb4"), ui.Hex("#3f7fb8"), ui.Hex("#2f9a7a"), ui.Hex("#b8863f"), ui.Hex("#b8553f")}
+var avatarColors = []s.Color{s.Hex("#b45f8f"), s.Hex("#6d5fb4"), s.Hex("#3f7fb8"), s.Hex("#2f9a7a"), s.Hex("#b8863f"), s.Hex("#b8553f")}
 
-func avatarColor(name string) ui.Color {
+func avatarColor(name string) s.Color {
 	h := 0
 	for _, r := range name {
 		h = h*31 + int(r)
@@ -584,119 +651,97 @@ func avatarColor(name string) ui.Color {
 	return avatarColors[h%len(avatarColors)]
 }
 
-func (a *App) fileHeader(c *ui.Context, pal *palette, f *diffFile, folding func()) {
-	t := c.Theme()
-	folded := a.folded(f)
-	viewed := a.viewed(f)
-	hdr := ui.Row(c.Key("hdr")).Height(diffHeaderHeight).Padding(0, 8, 0, 8).Gap(8).AlignItems(ui.Center).
-		Background(pal.fileHeader).Border(1, pal.divider)
-	if folded {
-		hdr.Radius(cardRadius)
-	} else {
-		hdr.Radius(cardRadius, cardRadius, 0, 0)
-	}
-	if a.diffFocus == f.name {
-		hdr.BorderColor(t.Accent.Alpha(0.5))
-	}
+func (a *App) fileHeader(pal *palette, f *diffFile, folding func()) {
+	folded := liveIf(func() bool { return a.folded(f) })
+	hdr := ui.Row().Style(s.Height(diffHeaderHeight), s.Padding(0, 8, 0, 8), s.Gap(8), s.Align(s.Center), s.Background(pal.fileHeader), s.BorderWidth(1),
+		s.BorderColor(color(func() s.Color { return either(a.diffFocus == f.name, s.Palette.Accent.Alpha(0.5), pal.divider) })),
+		s.Dynamic(func() s.Attr {
+			if folded() {
+				return s.Radius(cardRadius)
+			}
+			return s.Radius(cardRadius, cardRadius, 0, 0)
+		}))
 	hdr.ContextMenu(func(m *ui.Menu) {
-		if m.Item("Copy Path").Chosen() {
-			a.copyText(f.name)
-		}
-		if m.Item("Viewed").Checked(viewed).Chosen() {
+		viewed := a.viewed(f)
+		m.Item("Copy Path").OnClick(func() { a.copyText(f.name) })
+		m.Item("Viewed").Checked(viewed).OnClick(func() {
 			a.setViewed(f, !viewed)
 			folding()
-		}
+		})
 		m.Separator()
-		if m.Item("Collapse All").Chosen() {
-			a.setAllFolded(true)
-		}
-		if m.Item("Expand All").Chosen() {
-			a.setAllFolded(false)
-		}
+		m.Item("Collapse All").OnClick(func() { a.setAllFolded(true) })
+		m.Item("Expand All").OnClick(func() { a.setAllFolded(false) })
 	})
 	hdr.Children(func() {
-		toggle := ui.ButtonBase(c.Key("toggle")).Height(diffHeaderHeight).Gap(8).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Start).
-			Label(f.name).Tooltip(f.tip).FocusRing(false)
+		hovered := ui.NewSignal(false)
+		toggle := ui.ButtonBase().Label(f.name).Tooltip(f.tip).FocusRing(false).
+			Style(s.Height(diffHeaderHeight), s.Gap(8), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start)).
+			OnHover(func(in bool) { hovered.Set(in) })
 		toggle.OnClick(func() {
 			folding()
-			a.setFolded(f, !folded)
+			a.setFolded(f, !a.folded(f))
 		})
 		toggle.Children(func() {
-			chevron := ui.Box(c).Size(26, 26).Radius(13).Center().Shrink(0)
-			chevron.Background(chevron.AnimateColor("bg", either(toggle.Hovered(), pal.rowHover, ui.Transparent), quick))
-			chevron.Children(func() {
-				ic := ui.Icon(c, iconChevron).Size(13, 13).TextColor(pal.textMuted)
-				var turned float32 = 90
-				if folded {
-					turned = 0
-				}
-				ic.Rotate(ic.AnimateTo("turn", turned, snap))
+			turn := ui.AnimateTo(func() float32 { return either[float32](folded(), 0, 90) }, snap)
+			ui.Box().Style(s.Width(26), s.Height(26), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Background(func() s.Color { return either(hovered.Get(), pal.rowHover, s.Transparent) }), eased).Children(func() {
+				ui.Icon(iconChevron).Style(s.Width(13), s.Height(13), s.TextColor(pal.textMuted), s.Rotate(turn.Get))
 			})
-			color := pal.text
-			if folded || viewed || f.status == "deleted" {
-				color = pal.textMuted
-			}
-			ui.RichText(c,
-				ui.Span{Text: f.dir, Color: pal.textMuted},
-				ui.Span{Text: f.base, Color: color, Weight: 650},
-			).Font(codeFont).FontSize(12.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.RichText(func() {
+				ui.Text(f.dir).Style(s.TextColor(pal.textMuted))
+				ui.Text(f.base).Style(s.FontWeight(650), s.TextColor(color(func() s.Color {
+					return either(a.folded(f) || a.viewed(f) || f.status == "deleted", pal.textMuted, pal.text)
+				})))
+			}).Style(s.Font(codeFont), s.FontSize(12.5), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 		})
 		letter, color := statusLetter(f.status)
-		ui.Text(c, letter).Font(codeFont).FontSize(11).FontWeight(700).TextColor(color).Shrink(0).Tooltip(f.status)
+		ui.Text(letter).Style(s.Font(codeFont), s.FontSize(11), s.FontWeight(700), s.TextColor(color), s.NoShrink(true)).Tooltip(f.status)
 		switch {
 		case f.spaceOnly:
-			pill(c, "Whitespace", pal.chip, pal.textMuted)
+			pill("Whitespace", pal.chip, pal.textMuted)
 		case f.binary():
-			pill(c, "Binary", pal.chip, pal.textMuted)
+			pill("Binary", pal.chip, pal.textMuted)
 		case f.generated:
-			pill(c, "Generated", colorGeneratedBg, colorGeneratedFg)
+			pill("Generated", colorGeneratedBg, colorGeneratedFg)
 		}
 		if f.added+f.gone > 0 {
-			ui.Row(c).Padding(4, 9).Radius(14).Background(pal.chip).Shrink(0).
-				Tooltip(f.linesTip).Children(func() { lineCounts(c, f.added, f.gone, 12) })
+			ui.Row().Style(s.Padding(4, 9), s.Radius(14), s.Background(pal.chip), s.NoShrink(true)).
+				Tooltip(f.linesTip).Children(func() { lineCounts(f.added, f.gone, 12) })
 		}
-		a.viewedButton(c, pal, f, viewed, folding)
+		a.viewedButton(pal, f, folding)
 	})
 }
 
 // viewedButton marks a file viewed, which folds it.
-func (a *App) viewedButton(c *ui.Context, pal *palette, f *diffFile, viewed bool, folding func()) {
-	on := viewed
-	b := ui.CheckboxBase(c.Key("viewed"), &on).Gap(7).Height(28).Padding(0, 11).Radius(14).Shrink(0).AlignItems(ui.Center).
-		Label("Viewed").Tooltip("Mark viewed and fold (V)")
-	b.OnClick(func() {
-		a.setViewed(f, on)
+func (a *App) viewedButton(pal *palette, f *diffFile, folding func()) {
+	viewed := liveIf(func() bool { return a.viewed(f) })
+	on := bindBool(func() bool { return a.viewed(f) }, func(v bool) {
+		a.setViewed(f, v)
 		folding()
 	})
-	border, bg := ui.RGBA(127, 127, 127, 0.25), ui.Transparent
-	if viewed {
-		border = pal.viewed.Alpha(0.44)
-	}
-	if b.Hovered() {
-		bg = pal.rowHover
-	}
-	b.Border(1, b.AnimateColor("border", border, quick)).Background(b.AnimateColor("bg", bg, quick))
-	b.Children(func() {
-		box := ui.Box(c).Size(15, 15).Radius(4).Center()
-		box.Background(box.AnimateColor("fill", either(viewed, pal.viewed, ui.Transparent), quick))
-		if viewed {
-			box.Children(func() { ui.Icon(c, iconCheck).Size(11, 11).TextColor(pal.card) })
-		} else {
-			box.Border(1.5, ui.RGBA(127, 127, 127, 0.45))
-		}
-		ui.Text(c, "Viewed").FontSize(12).FontWeight(600).TextColor(either(viewed, pal.viewed, pal.text))
-	})
+	ui.CheckboxBase(on).Label("Viewed").Tooltip("Mark viewed and fold (V)").
+		Style(s.Gap(7), s.Height(28), s.Padding(0, 11), s.Radius(14), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1),
+			s.BorderColor(color(func() s.Color { return either(viewed(), pal.viewed.Alpha(0.44), s.RGBA(127, 127, 127, 0.25)) })),
+			s.Background(s.Transparent), s.Hover(s.Background(pal.rowHover)), eased).
+		Children(func() {
+			ui.Box().Style(s.Width(15), s.Height(15), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.BorderColor(s.RGBA(127, 127, 127, 0.45)),
+				s.BorderWidth(func() float32 { return either[float32](viewed(), 0, 1.5) }),
+				s.Background(color(func() s.Color { return either(viewed(), pal.viewed, s.Transparent) })), eased).Children(func() {
+				ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(pal.card)).Hidden(func() bool { return !viewed() })
+			})
+			ui.Text("Viewed").Style(s.FontSize(12), s.FontWeight(600), s.TextColor(color(func() s.Color { return either(viewed(), pal.viewed, pal.text) })))
+		})
 }
 
-func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
-	ui.Column(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).BorderWidth(0, 1, 1, 1).BorderColor(pal.divider).Radius(0, 0, cardRadius, cardRadius).Background(pal.card).Clip().Children(func() {
+func (a *App) fileDiff(pal *palette, f *diffFile) {
+	ui.Column().Style(s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+		ui.Column().Style(s.BorderWidth(0, 1, 1, 1), s.BorderColor(pal.divider), s.Radius(0, 0, cardRadius, cardRadius), s.Background(pal.card), s.Overflow(s.Clip)).Children(func() {
 			if f.spaceOnly {
-				ui.Text(c, "Only whitespace changed in this file.").FontSize(13).TextColor(pal.textMuted).Padding(14)
+				ui.Text("Only whitespace changed in this file.").Style(s.FontSize(13), s.TextColor(pal.textMuted), s.Padding(14))
 				return
 			}
 			if f.binary() {
-				ui.Text(c, "No text changes to show for this file.").FontSize(13).TextColor(pal.textMuted).Padding(14)
+				ui.Text("No text changes to show for this file.").Style(s.FontSize(13), s.TextColor(pal.textMuted), s.Padding(14))
 				return
 			}
 			if f.state == nil {
@@ -705,16 +750,31 @@ func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
 			}
 			d := f.state
 			d.FitContent = true
-			d.Font = ui.Font{Family: codeFont, Size: 12}
-			d.Layout = editor.DiffUnified
-			if a.ws.diffLayout == 1 {
-				d.Layout = editor.DiffSplit
-			}
+			d.Font = editor.Font{Family: codeFont, Size: 12}
 			d.OnGutterButton = func(r editor.DiffLineRange) { a.openLineDraft(f, r) }
-			d.Annotations = a.lineAnnotations(c, f, f.width)
-			d.RenderAnnotation = func(c *ui.Context, an editor.DiffAnnotation) { a.lineAnnotation(c, f, an) }
-			view := editor.DiffView(c.Key("diff"), d).FillWidth()
-			f.width = view.Bounds().W / float32(either(d.Layout == editor.DiffSplit, 2, 1))
+			d.RenderAnnotation = func(an editor.DiffAnnotation) { a.lineAnnotation(f, an) }
+			layout := func() editor.DiffLayout { return either(a.ws.diffLayout == 1, editor.DiffSplit, editor.DiffUnified) }
+			on(layout, func(layout editor.DiffLayout) {
+				d.Layout = layout
+				d.Annotations = slices.Clone(a.lineAnnotations(f, f.width))
+				view := editor.DiffView(d).Style(s.Width(s.Fill))
+				size := view.Size()
+				sides := float32(either(layout == editor.DiffSplit, 2, 1))
+				// The comments under the lines follow the state, each as
+				// high as its text wraps to in the viewer's width.
+				ui.WatchFunc(func() []editor.DiffAnnotation {
+					track()
+					if w := size.Get().Width; w > 0 {
+						f.width = w / sides
+					}
+					return slices.Clone(a.lineAnnotations(f, f.width))
+				}, func(anns, _ []editor.DiffAnnotation) {
+					if !slices.Equal(anns, d.Annotations) {
+						d.Annotations = anns
+						d.Refresh()
+					}
+				}, slices.Equal[[]editor.DiffAnnotation])
+			})
 		})
 	})
 }
@@ -723,9 +783,9 @@ func (a *App) fileDiff(c *ui.Context, pal *palette, f *diffFile) {
 
 type treeNode struct {
 	key, name, tooltip string
-	keyAny             any
 	depth              int
 	file               int // -1 for a directory
+	status             string
 }
 
 // diffTree lists the files matching the filter under their directories,
@@ -773,9 +833,8 @@ func (a *App) buildDiffTree() []treeNode {
 			name := o[1:]
 			if o[0] == 'f' {
 				i := d.files[name]
-				full := a.diffFiles[i].name
-				key := "f:" + full
-				nodes = append(nodes, treeNode{key: key, keyAny: key, name: name, tooltip: strings.TrimSpace(full + "  " + a.diffFiles[i].statText), depth: depth, file: i})
+				f := a.diffFiles[i]
+				nodes = append(nodes, treeNode{key: "f:" + f.name, name: name, tooltip: strings.TrimSpace(f.name + "  " + f.statText), depth: depth, file: i, status: f.status})
 				continue
 			}
 			sub, label := d.dirs[name], name
@@ -786,7 +845,7 @@ func (a *App) buildDiffTree() []treeNode {
 			}
 			tip := prefix + label
 			key := "d:" + tip
-			nodes = append(nodes, treeNode{key: key, keyAny: key, name: label, tooltip: tip, depth: depth, file: -1})
+			nodes = append(nodes, treeNode{key: key, name: label, tooltip: tip, depth: depth, file: -1})
 			if !a.diffClosedDirs[key] {
 				walk(sub, tip+"/", depth+1)
 			}
@@ -796,95 +855,83 @@ func (a *App) buildDiffTree() []treeNode {
 	return nodes
 }
 
-func (a *App) diffSidebar(c *ui.Context, pal *palette) {
-	if a.diffLoaded && len(a.diffFiles) > 0 {
-		a.diffModeTabs(c)
-	}
-	if a.guideShown && a.diffLoaded && len(a.diffFiles) > 0 {
-		a.guideSidebar(c, pal)
-		return
-	}
-	ui.Column(c).Padding(0, 10, 6).Gap(8).Children(func() {
-		_, input, _ := searchField(c.Key("diff_filter"), &a.diffFilter, "Filter files")
-		input.Label("Filter files").Bind(&a.diffFilterHandle)
+func (a *App) diffSidebar(pal *palette) {
+	ready := func() bool { return a.diffLoaded && len(a.diffFiles) > 0 }
+	when(ready, a.diffModeTabs)
+	on(func() bool { return a.guideShown && ready() }, func(guide bool) {
+		if guide {
+			a.guideSidebar(pal)
+			return
+		}
+		a.diffFileTree(pal, ready)
 	})
-	nodes := a.diffTree()
-	current := -1
-	if len(a.diffFiles) > 0 {
-		current = a.currentFile()
-	}
+}
+
+func (a *App) diffFileTree(pal *palette, ready func() bool) {
+	ui.Column().Style(s.Padding(0, 10, 6), s.Gap(8)).Children(func() {
+		_, input := searchField(&a.diffFilter, "Filter files", nil)
+		input.Label("Filter files").Ref(&a.diffFilterHandle)
+	})
+	current := live(func() int {
+		if len(a.diffFiles) == 0 {
+			return -1
+		}
+		return a.currentFile()
+	})
 	// The tree keeps the file at the top of the diff in view as it scrolls.
-	if current != a.diffTreeFollows {
-		a.diffTreeFollows = current
-		for row, n := range nodes {
-			if n.file == current {
-				a.diffFileList.ScrollIntoView(row)
+	ui.Watch(current, func(file, _ int) {
+		a.diffTreeFollows = file
+		for row, n := range a.diffTree() {
+			if n.file == file {
+				a.diffFileList.ScrollTo(row, 0)
 				break
 			}
 		}
-	}
-	a.diffFileList.Key = func(i int) any { return nodes[i].keyAny }
-	a.diffFileList.Label = func(i int) string { return nodes[i].name }
-	ui.List(c.Key("diff_files"), &a.diffFileList, len(nodes), func(row int) {
-		n := nodes[row]
-		item := ui.ButtonBase(c.Key(n.key)).Height(28).Padding(0, 8, 0, 6+float32(n.depth)*12).Gap(6).Radius(6).
-			AlignItems(ui.Center).Justify(ui.Start).Label(n.name).Tooltip(n.tooltip)
-		item.Border(1, ui.Transparent)
-		bg := ui.Transparent
-		switch {
-		case n.file >= 0 && n.file == current:
-			bg = pal.rowSelected
-			chosen(item, pal)
-		case item.Hovered():
-			bg = pal.rowHover
-		}
-		item.Background(item.AnimateColor("bg", bg, quick))
+	})
+	nodes := ui.NewMemoFunc(live(a.diffTree), sameSlice[treeNode])
+	list := ui.List(nodes, func(n treeNode) string { return n.key }, func(n treeNode, _ ui.ListRow) {
+		item := ui.ButtonBase().Label(n.name).Tooltip(n.tooltip)
+		base := s.Of(s.Height(28), s.Padding(0, 8, 0, 6+float32(n.depth)*12), s.Gap(6), s.Radius(6), s.Align(s.Center), s.Justify(s.Start))
 		if n.file < 0 {
 			key := n.key
-			item.OnClick(func() {
-				a.diffClosedDirs[key] = !a.diffClosedDirs[key]
-				a.diffChanged()
-			})
-			item.Children(func() {
-				ic := ui.Icon(c, iconChevron).Size(11, 11).TextColor(pal.textMuted).Shrink(0)
-				var turned float32 = 90
-				if a.diffClosedDirs[key] {
-					turned = 0
-				}
-				ic.Rotate(ic.AnimateTo("turn", turned, snap))
-				ui.Icon(c, iconFolder).Size(14, 14).TextColor(pal.textMuted).Shrink(0)
-				ui.Text(c, n.name).FontSize(13).TextColor(pal.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			})
+			item.Style(base, s.BorderWidth(1), s.BorderColor(s.Transparent), s.Background(s.Transparent), s.Hover(s.Background(pal.rowHover)), eased).
+				OnClick(func() {
+					a.diffClosedDirs[key] = !a.diffClosedDirs[key]
+					a.diffChanged()
+				}).
+				Children(func() {
+					turn := ui.AnimateTo(live(func() float32 { return either[float32](a.diffClosedDirs[key], 0, 90) }), snap)
+					ui.Icon(iconChevron).Style(s.Width(11), s.Height(11), s.TextColor(pal.textMuted), s.NoShrink(true), s.Rotate(turn.Get))
+					ui.Icon(iconFolder).Style(s.Width(14), s.Height(14), s.TextColor(pal.textMuted), s.NoShrink(true))
+					ui.Text(n.name).Style(s.FontSize(13), s.TextColor(pal.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				})
 			return
 		}
 		i := n.file
-		f := a.diffFiles[i]
-		item.OnClick(func() { a.revealFile(i) })
-		item.Children(func() {
-			ui.Box(c).Size(11, 11).Shrink(0)
-			viewed := a.viewed(f)
-			muted := pal.textMuted
-			ui.Icon(c, iconFile).Size(14, 14).TextColor(muted).Shrink(0)
-			color := pal.text
-			if viewed {
-				color = pal.textMuted
-			}
-			ui.Text(c, n.name).FontSize(13).TextColor(color).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			letter, lc := statusLetter(f.status)
-			if viewed {
-				ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.viewed).Shrink(0).Tooltip("Viewed")
-				return
-			}
-			ui.Text(c, letter).Font(codeFont).FontSize(11).FontWeight(700).TextColor(lc).Width(12).TextAlign(ui.Center).Shrink(0).Tooltip(f.status)
+		isCurrent := func() bool { return current() == i }
+		viewed := liveIf(func() bool { return i < len(a.diffFiles) && a.viewed(a.diffFiles[i]) })
+		item.Style(base, s.Background(color(func() s.Color { return either(isCurrent(), pal.rowSelected, s.Transparent) })),
+			s.When(func() bool { return !isCurrent() }, s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(pal.rowHover))),
+			s.When(isCurrent, chosen(pal)), eased).
+			OnClick(func() { a.revealFile(i) }).
+			Children(func() {
+				ui.Box().Style(s.Width(11), s.Height(11), s.NoShrink(true))
+				ui.Icon(iconFile).Style(s.Width(14), s.Height(14), s.TextColor(pal.textMuted), s.NoShrink(true))
+				ui.Text(n.name).Style(s.FontSize(13), s.TextColor(color(func() s.Color { return either(viewed(), pal.textMuted, pal.text) })),
+					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				ui.Icon(iconCheck).Style(s.Width(12), s.Height(12), s.TextColor(pal.viewed), s.NoShrink(true)).Tooltip("Viewed").
+					Hidden(func() bool { return !viewed() })
+				letter, lc := statusLetter(n.status)
+				ui.Text(letter).Style(s.Font(codeFont), s.FontSize(11), s.FontWeight(700), s.TextColor(lc), s.Width(12), s.TextAlign(s.Center), s.NoShrink(true)).
+					Tooltip(n.status).Hidden(viewed)
+			})
+	}).RowLabel(func(n treeNode) string { return n.name }).Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 8), s.Gap(2))
+	keepPlace(list, a.diffFileList)
+	ui.Row().Style(s.Height(40), s.NoShrink(true), s.Padding(0, 16, 4, 16), s.Gap(6), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.divider)).Children(func() {
+		when(ready, func() {
+			ui.Text(live(func() string { return a.layoutDiff().viewedLabel })).Style(s.FontSize(12), s.TextColor(pal.textMuted), s.Grow(1), s.FontFeatures("tnum"))
+			liveLineCounts(func() (int, int) { l := a.layoutDiff(); return l.added, l.gone }, 11.5)
 		})
-	}).Grow(1).MinHeight(0).Padding(0, 8).Gap(2)
-	ui.Row(c).Height(40).Shrink(0).Padding(0, 16, 4, 16).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.divider).Children(func() {
-		if !a.diffLoaded || len(a.diffFiles) == 0 {
-			return
-		}
-		l := a.layoutDiff()
-		ui.Text(c, l.viewedLabel).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
-		lineCounts(c, l.added, l.gone, 11.5)
 	})
 }
 

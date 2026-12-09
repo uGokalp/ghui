@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -80,7 +81,7 @@ func TestRenameFromTheRepositoryMenu(t *testing.T) {
 	(&fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}).install(t)
 	a, _ := testApp(t, KindPRs)
 	a.ws.startRename(a.repo)
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	if err := tt.Click("Name"); err != nil {
 		t.Fatal(err)
@@ -116,7 +117,7 @@ func TestSharedPrefixScreenshots(t *testing.T) {
 		w.add(Repository{org, name}, KindPRs).retire()
 	}
 	w.favorites = []Repository{api, {org, "live-agents-web"}, {org, "live-agents-worker"}, {org, "live-agents-scheduler-service"}, {"vlang", "v"}}
-	tt := ui.NewTester(a.view, 1200, 600)
+	tt := newTester(a.view, 1200, 600)
 	tt.Frame()
 	savePNG(t, tt, "names_full.png")
 	w.shortNames = true
@@ -133,7 +134,7 @@ func TestSharedPrefixScreenshots(t *testing.T) {
 func TestSidebarResizesWithinItsLimits(t *testing.T) {
 	(&fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}).install(t)
 	a, _ := testApp(t, KindPRs)
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	r, ok := tt.Find("Divider")
 	if !ok {
@@ -141,12 +142,14 @@ func TestSidebarResizesWithinItsLimits(t *testing.T) {
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	drag := func(fromX, toX float32) {
-		tt.Press(fromX, y)
+		tt.Press(ui.Point{X: fromX, Y: y}, 0)
 		tt.Frame()
-		tt.Move(toX, y)
+		tt.MoveTo(ui.Point{X: toX, Y: y})
 		tt.Frame()
-		tt.Release(toX, y)
+		tt.Release(ui.Point{X: toX, Y: y})
 		tt.Frame()
+		// A press soon after would be a double click, which resets the width.
+		tt.Advance(time.Second)
 	}
 	drag(x, x+600)
 	if a.ws.sidebarWidth != sidebarMaxWidth {

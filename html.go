@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	xhtml "golang.org/x/net/html"
@@ -480,24 +481,24 @@ func markdownURL(u string) string {
 
 // detailsBlock is a <details>: its summary, which a click unfolds into
 // its content.
-func (a *App) detailsBlock(c *ui.Context, b *markdown.CodeBlockView) {
-	pal := paletteFor(c)
+func (a *App) detailsBlock(b *markdown.CodeBlockView) {
+	pal := paletteFor()
 	summary := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(b.Info, openDetailsLanguage), detailsLanguage))
-	box := ui.Column(c.Key("details")).AlignSelf(ui.Stretch).Gap(6)
-	open := ui.Local(box, "open", func() bool { return b.Language == openDetailsLanguage })
-	box.Children(func() {
-		head := ui.ButtonBase(c.Key("summary")).Gap(6).AlignItems(ui.Center).Justify(ui.Start).Padding(2, 0).
-			Label(summary).Role(ui.RoleButton).Cursor(ui.CursorPointer)
-		head.OnClick(func() { *open = !*open })
+	open := ui.NewSignal(b.Language == openDetailsLanguage)
+	ui.Column().Style(style.AlignSelf(style.Stretch), style.Gap(6)).Children(func() {
+		head := ui.ButtonBase().Style(style.Gap(6), style.Align(style.Center), style.Justify(style.Start), style.Padding(2, 0), style.Cursor(style.CursorPointer)).
+			Label(summary).Role(ui.RoleButton).Group()
+		head.OnClick(func() { open.Set(!open.Peek()) })
 		head.Children(func() {
-			ui.Icon(c, iconChevron).Size(14, 14).TextColor(pal.textMuted).Shrink(0).
-				Rotate(head.Animate("turn", either(*open, float32(90), 0), 120*time.Millisecond))
-			ui.Text(c, summary).FontSize(discussionFontSize).FontWeight(either(head.Hovered(), 600, 550)).TextColor(pal.text)
+			ui.Icon(iconChevron).Style(style.Width(14), style.Height(14), style.TextColor(pal.textMuted), style.NoShrink(true),
+				style.Rotate(func() float32 { return either(open.Get(), float32(90), 0) }),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Pose: true}))
+			ui.Text(summary).Style(style.FontSize(discussionFontSize), style.FontWeight(550), style.GroupHover(style.FontWeight(600)), style.TextColor(pal.text))
 		})
-		if *open {
-			ui.Column(c).Padding(0, 0, 0, 20).Children(func() {
-				markdown.View(c.Key("body"), a.linkedMarkdown(b.Code()), a.markdownOptions())
+		ui.Show(open, func() {
+			ui.Column().Style(style.Padding(0, 0, 0, 20)).Children(func() {
+				markdown.View(func() string { return a.linkedMarkdown(b.Code()) }, a.markdownOptions())
 			})
-		}
+		})
 	})
 }

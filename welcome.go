@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,7 +15,6 @@ type welcomeState struct {
 	index  int
 	reveal bool
 	err    string
-	scroll ui.ScrollState
 }
 
 // welcomeChoices are the repositories offered, filtered by the query: the
@@ -62,78 +63,85 @@ func (w *Workspace) openWelcomeChoice(r Repository) {
 	w.show(r, KindPRs)
 }
 
-func (w *Workspace) welcomeView(c *ui.Context) {
-	pal := paletteFor(c)
-	choices := w.welcomeChoices()
-	w.welcome.index = min(max(w.welcome.index, 0), max(len(choices)-1, 0))
-	row := ui.Row(c).Fill().AlignItems(ui.Center).Justify(ui.Center).DragWindow()
-	backdrop(c, row, pal)
+func (w *Workspace) welcomeView() {
+	pal := paletteFor()
+	choices := ui.NewMemoFunc(live(w.welcomeChoices), slices.Equal)
+	index := func() int { return min(max(w.welcome.index, 0), max(len(choices.Get())-1, 0)) }
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).DragWindow()
+	backdrop(row, pal)
 	row.Children(func() {
-		card := paned(ui.Column(c).Width(560).Height(520).Radius(cardRadius).Background(pal.card), pal).Clip()
-		card.Children(func() {
-			ui.Column(c).Padding(28, 28, 16, 28).Gap(6).Shrink(0).Children(func() {
-				ui.Text(c, "Open a repository").FontSize(20).FontWeight(650).TextColor(pal.text)
-				ui.Text(c, "Browse its pull requests and issues with your gh account.").
-					FontSize(13).TextColor(pal.textMuted)
+		ui.Column().Style(s.Width(560), s.Height(520), s.Radius(cardRadius), s.Background(pal.card), paned(pal), s.Overflow(s.Clip)).Children(func() {
+			ui.Column().Style(s.Padding(28, 28, 16, 28), s.Gap(6), s.NoShrink(true)).Children(func() {
+				ui.Text("Open a repository").Style(s.FontSize(20), s.FontWeight(650), s.TextColor(pal.text))
+				ui.Text("Browse its pull requests and issues with your gh account.").
+					Style(s.FontSize(13), s.TextColor(pal.textMuted))
 			})
-			ui.Row(c).Height(44).Shrink(0).Margin(0, 28, 0, 28).Padding(0, 12).Gap(10).Radius(10).AlignItems(ui.Center).
-				Background(pal.chip).Children(func() {
-				ui.Icon(c, iconSearch).Size(15, 15).TextColor(pal.textMuted)
-				in := ui.TextInputBase(c.Key("welcome_query"), &w.welcome.query).Grow(1).FontSize(14).
-					Label("Repository").Placeholder("owner/repo or a GitHub URL").AutoFocus()
-				in.OnChange(func() { w.welcome.index, w.welcome.reveal, w.welcome.err = 0, true, "" })
-				down := func() { w.welcome.index, w.welcome.reveal = min(w.welcome.index+1, len(choices)-1), true }
-				up := func() { w.welcome.index, w.welcome.reveal = max(w.welcome.index-1, 0), true }
-				in.OnShortcut(0, ui.KeyDown, down).OnShortcut(ui.Ctrl, ui.KeyN, down)
-				in.OnShortcut(0, ui.KeyUp, up).OnShortcut(ui.Ctrl, ui.KeyP, up)
-				in.OnSubmit(func() { w.openFromWelcome(choices) })
+			ui.Row().Style(s.Height(44), s.NoShrink(true), s.Margin(0, 28, 0, 28), s.Padding(0, 12), s.Gap(10), s.Radius(10), s.Align(s.Center), s.Background(pal.chip)).Children(func() {
+				ui.Icon(iconSearch).Style(s.Width(15), s.Height(15), s.TextColor(pal.textMuted))
+				query := bindText(&w.welcome.query)
+				in := ui.TextInputBase(query).Placeholder("owner/repo or a GitHub URL")
+				in.OnChange(func() {
+					w.welcome.query = query.Peek()
+					w.welcome.index, w.welcome.reveal, w.welcome.err = 0, true, ""
+				})
+				down := func() { w.welcome.index, w.welcome.reveal = min(index()+1, len(choices.Peek())-1), true }
+				up := func() { w.welcome.index, w.welcome.reveal = max(index()-1, 0), true }
+				in.OnSubmit(func() {
+					w.welcome.query = query.Peek()
+					w.openFromWelcome(w.welcomeChoices())
+				})
+				in.Label("Repository").AutoFocus().Style(s.Grow(1), s.FontSize(14)).
+					OnShortcut(0, ui.KeyDown, down).OnShortcut(ui.Ctrl, ui.KeyN, down).
+					OnShortcut(0, ui.KeyUp, up).OnShortcut(ui.Ctrl, ui.KeyP, up)
 			})
-			if w.welcome.err != "" {
-				ui.Text(c, w.welcome.err).FontSize(12).TextColor(pal.delText).Padding(8, 28, 0, 28)
-			}
-			reveal := w.welcome.reveal
-			w.welcome.reveal = false
-			ui.Scroll(c.Key("welcome_results")).Grow(1).MinHeight(0).Padding(12, 22, 16, 22).TrackScroll(&w.welcome.scroll).Children(func() {
-				for i, r := range choices {
-					w.welcomeRow(c, pal, i, r, reveal)
-				}
-				switch {
-				case w.accountReposError != "":
-					ui.Text(c, "Could not load your repositories: "+w.accountReposError).FontSize(12).TextColor(pal.textFaint).Padding(10)
-				case w.accountRepos == nil:
-					ui.Text(c, "Loading your repositories…").FontSize(12).TextColor(pal.textFaint).Padding(10)
-				case len(choices) == 0:
-					ui.Text(c, "Nothing matches. Press Return to open what you typed.").FontSize(12).TextColor(pal.textFaint).Padding(10)
-				}
+			when(func() bool { return w.welcome.err != "" }, func() {
+				ui.Text(live(func() string { return w.welcome.err })).Style(s.FontSize(12), s.TextColor(pal.delText), s.Padding(8, 28, 0, 28))
+			})
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(12, 22, 16, 22)).Children(func() {
+				ui.For(choices, Repository.lower, func(r Repository) {
+					w.welcomeRow(pal, r, func() bool {
+						return index() < len(choices.Get()) && choices.Get()[index()].lower() == r.lower()
+					})
+				})
+				ui.Text(live(func() string {
+					switch {
+					case w.accountReposError != "":
+						return "Could not load your repositories: " + w.accountReposError
+					case w.accountRepos == nil:
+						return "Loading your repositories…"
+					case len(choices.Get()) == 0:
+						return "Nothing matches. Press Return to open what you typed."
+					}
+					return ""
+				})).Hidden(live(func() bool { return w.accountReposError == "" && w.accountRepos != nil && len(choices.Get()) > 0 })).
+					Style(s.FontSize(12), s.TextColor(pal.textFaint), s.Padding(10))
 			})
 		})
 	})
 }
 
-func (w *Workspace) welcomeRow(c *ui.Context, pal *palette, i int, r Repository, reveal bool) {
-	row := ui.Row(c.Key(r.lower())).Height(36).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).
-		Cursor(ui.CursorPointer).Label("Open " + r.String())
-	bg := ui.Transparent
-	switch {
-	case i == w.welcome.index:
-		bg = c.Theme().Accent.Alpha(0.14)
+func (w *Workspace) welcomeRow(pal *palette, r Repository, current func() bool) {
+	row := ui.Row().Label("Open "+r.String()).Style(s.Height(36), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(8), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color { return either(current(), s.Palette.Accent.Alpha(0.14), s.Transparent) }),
+		s.When(func() bool { return !current() }, s.Hover(s.Background(pal.rowHover))), eased)
+	ui.Watch(live(func() bool { return current() && w.welcome.reveal }), func(reveal, _ bool) {
 		if reveal {
-			row.ScrollIntoView()
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			w.welcome.reveal = false
 		}
-	case row.Hovered():
-		bg = pal.rowHover
-	}
-	row.Background(row.AnimateColor("bg", bg, quick))
+	})
 	row.OnClick(func() { w.openWelcomeChoice(r) })
 	row.Children(func() {
-		icon, color := iconRepo, pal.textMuted
-		if w.isFavorite(r) {
-			icon, color = iconStarFilled, pal.attention
-		}
-		ui.Icon(c, icon).Size(15, 15).TextColor(color).Shrink(0)
-		ui.Row(c).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, r.Owner+"/").FontSize(13.5).TextColor(pal.textMuted).SingleLine().Shrink(1).MinWidth(0)
-			ui.Text(c, r.Name).FontSize(13.5).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(0)
+		on(func() bool { return w.isFavorite(r) }, func(favorite bool) {
+			icon, color := iconRepo, pal.textMuted
+			if favorite {
+				icon, color = iconStarFilled, pal.attention
+			}
+			ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(color), s.NoShrink(true))
+		})
+		ui.Row().Style(s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.Text(r.Owner+"/").Style(s.FontSize(13.5), s.TextColor(pal.textMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(r.Name).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(pal.text), s.SingleLine(true), s.NoShrink(true))
 		})
 	})
 }

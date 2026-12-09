@@ -9,11 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
-func filmstrip(t *testing.T, tt *ui.Tester, name string, crop image.Rectangle, frames int, step time.Duration, act func()) {
+func filmstrip(t *testing.T, tt tester, name string, crop image.Rectangle, frames int, step time.Duration, act func()) {
 	var shots []image.Image
 	tt.Frame()
 	shots = append(shots, tt.Image().SubImage(crop))
@@ -42,7 +40,7 @@ func TestAnimFilm(t *testing.T) {
 	a, _ := testApp(t, KindPRs)
 	page, _ := decodePage(pagePRs)
 	a.issues, a.loadedState, a.openCount, a.closedCount = page.Issues, "OPEN", 105, 18181
-	tt := ui.NewTester(a.view, 1200, 500)
+	tt := newTester(a.view, 1200, 500)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Advance(time.Second)

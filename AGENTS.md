@@ -137,15 +137,22 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   run with `MYGO_AUTOMATION=<socket>` to drive the real window (input,
   capture) without Accessibility access. See its docs in MyGo.
 - `ghui_test.go`: unit and view tests with a fake `gh` (`fakeGH`).
-- `third_party/mygo`: MyGo v0.11.1 with four changes, used through `replace`
-  in `go.mod`: a patch's diff gutter is sized for the file's line numbers,
-  not the hunk's line count (`ui/editor/diffview.go`, `sideOptions`);
-  Godot's files highlight: GDScript, Godot shaders, and `.tscn`, `.tres`,
-  `.godot`, `.import` as INI (`ui/editor/languages.go`); and a Markdown
-  table cell of images alone shows them, its column as wide as they are
-  (`ui/markdown/table.go`, `imagesWidth`); and a touchpad's scroll says when
-  the fingers start and leave (`InputEvent.Began`, `Ended`, from AppKit's
-  `phase`), so a swipe goes as they leave. Drop them once upstream has them.
+- `state.go`: how views follow the app's plain state. Every handler, post
+  and timer ends by moving one signal, `revision` (MyGo's
+  `ui.AfterHandlers`, a patch); bindings read it through `live`, parts
+  whose structure follows the state are `on(key, …)` (`ui.DynamicOn`), and
+  `place` keeps a list's scroll and chosen row across its elements.
+- `third_party/mygo`: MyGo v1.0.0-beta.9 with six changes, used through
+  `replace` in `go.mod`: Godot's files highlight: GDScript, Godot shaders,
+  and `.tscn`, `.tres`, `.godot`, `.import` as INI (`ui/syntax/languages.go`);
+  a Markdown table cell of images alone shows them, its column as wide as
+  they are (`ui/markdown/table.go`, `imagesWidth`), and linked images show
+  side by side, as badges (`ui/markdown/image.go`); a touchpad's scroll says
+  when the fingers start and leave (`ScrollEvent.Began`, `Ended`, from
+  AppKit's `phase`), so a swipe goes as they leave; `ui.AfterHandlers`
+  (`internal/reactive`); `Context.ClearFocus` (`ui/async.go`); and a
+  `Split`'s divider over its panes, so its handle takes the pointer over
+  the second too (`ui/split.go`). Drop them once upstream has them.
   Because MyGo is replaced with a directory, its SQLite builds from its Zig
   sources: `just native` (a step of `just test` and `just run`) needs `zig`.
 
@@ -158,8 +165,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   obsolete reads. Writes are never cancelled by navigation, and their
   results stop older reads so they cannot restore stale state.
 - Arguments go to `gh` as a list, never through a shell.
-- Keep build values (`ui.Element`, `*ui.Context`) out of app state; store
-  `ui.Handle`, `ui.ListState` and model data. See the
+- Views run once (MyGo 1.0): read state in bindings (`live`), never in a
+  view's body, unless the part is remade as it changes (`on`). Keep
+  `*ui.Context` out of app state. See the
   `.agents/skills/mygo-maintenance` skill and the MyGo docs at
   `$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/docs/ui`.
   The skill is MyGo's own, refreshed with `go tool mygo install-skills`;

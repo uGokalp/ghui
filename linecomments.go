@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -201,7 +202,7 @@ func (a *App) inlineIndex() *inlineCommentIndex {
 
 // lineAnnotations are the comments on a file's lines the diff shows, and
 // the one being written, each as high as its text wraps to at width.
-func (a *App) lineAnnotations(c *ui.Context, f *diffFile, width float32) []editor.DiffAnnotation {
+func (a *App) lineAnnotations(f *diffFile, width float32) []editor.DiffAnnotation {
 	idx := a.inlineIndex()
 	indices := idx.byPath[f.name]
 	d := a.lineDraft
@@ -232,7 +233,7 @@ func (a *App) lineAnnotations(c *ui.Context, f *diffFile, width float32) []edito
 			if line < 0 {
 				continue
 			}
-			_, h := c.MeasureText(textWidth, ui.Span{Text: cm.Body, Size: lineCommentFont})
+			h := ui.ShapeText(cm.Body, style.FontSize(lineCommentFont), textWidth).Height
 			out = append(out, editor.DiffAnnotation{Side: side, Line: line, Height: h + 70, Key: cm.ID})
 		}
 	}
@@ -264,56 +265,63 @@ const (
 	lineCommentInset = 130 // the gutter, and the card's padding and margins around its text
 )
 
-func (a *App) lineAnnotation(c *ui.Context, f *diffFile, an editor.DiffAnnotation) {
-	pal := paletteFor(c)
-	ui.Column(c).Fill().Padding(6, 12, 6, 10).Children(func() {
-		card := ui.Column(c).Grow(1).Radius(8).Border(1, pal.text.Alpha(0.12)).Background(pal.card).Padding(10, 12).Gap(8).Clip()
+func (a *App) lineAnnotation(f *diffFile, an editor.DiffAnnotation) {
+	pal := paletteFor()
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(6, 12, 6, 10)).Children(func() {
+		card := ui.Column().Style(style.Grow(1), style.Radius(8), style.BorderWidth(1), style.BorderColor(pal.text.Alpha(0.12)), style.Background(pal.card), style.Padding(10, 12), style.Gap(8), style.Overflow(style.Clip))
 		if an.Key == lineDraftKey {
-			card.Children(func() { a.lineDraftForm(c, f) })
+			card.Children(func() {
+				on(func() *lineDraft { return a.lineDraft }, func(d *lineDraft) {
+					if d != nil {
+						a.lineDraftForm(f, d)
+					}
+				})
+			})
 			return
 		}
 		id, _ := an.Key.(string)
 		idx := a.inlineIndex()
 		if ci, ok := idx.byID[id]; ok && ci < len(a.detail.Comments) {
 			cm := a.detail.Comments[ci]
-			card.Children(func() { a.lineCommentCard(c, cm) })
+			card.Children(func() { a.lineCommentCard(cm) })
 			return
 		}
 		for _, cm := range a.detail.Comments {
 			if cm.ID == id {
-				card.Children(func() { a.lineCommentCard(c, cm) })
+				card.Children(func() { a.lineCommentCard(cm) })
 				return
 			}
 		}
 	})
 }
 
-func (a *App) lineCommentCard(c *ui.Context, cm Comment) {
-	pal := paletteFor(c)
-	ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-		ui.Avatar(c, authorName(cm.Author), a.ws.avatar(cm.AuthorAvatar)).Size(20, 20).Shrink(0)
-		ui.Text(c, authorName(cm.Author)).FontSize(13.5).FontWeight(650).SingleLine().Shrink(0)
+func (a *App) lineCommentCard(cm Comment) {
+	pal := paletteFor()
+	ui.Row().Style(style.Gap(7), style.Align(style.Center)).Children(func() {
+		a.personAvatar(authorName(cm.Author), cm.AuthorAvatar, 20, "")
+		ui.Text(authorName(cm.Author)).Style(style.FontSize(13.5), style.FontWeight(650), style.SingleLine(true), style.NoShrink(true))
 		if cm.AuthorBot {
-			outlineBadge(c, "bot")
+			outlineBadge("bot")
 		}
-		ui.Text(c, relativeTime(cm.CreatedAt, time.Now())).FontSize(12.5).TextColor(pal.textMuted).SingleLine().Tooltip(formatTimestamp(cm.CreatedAt))
-		ui.Spacer(c)
+		ui.Text(live(func() string { return relativeTime(cm.CreatedAt, time.Now()) })).
+			Style(style.FontSize(12.5), style.TextColor(pal.textMuted), style.SingleLine(true)).Tooltip(formatTimestamp(cm.CreatedAt))
+		ui.Spacer()
 		if cm.URL != "" {
 			url := cm.URL
-			iconButton(c, iconExternal, "Open on GitHub").OnClick(func() { openBrowser(url) })
+			iconButton(iconExternal, "Open on GitHub").OnClick(func() { openBrowser(url) })
 		}
 	})
-	ui.Text(c, cm.Body).FontSize(lineCommentFont).Selectable()
+	ui.Text(cm.Body).Style(style.FontSize(lineCommentFont)).Selectable()
 }
 
-func (a *App) lineDraftForm(c *ui.Context, f *diffFile) {
-	pal := paletteFor(c)
-	d := a.lineDraft
-	posting := a.lineCommentOp.loading
+func (a *App) lineDraftForm(f *diffFile, d *lineDraft) {
+	pal := paletteFor()
+	posting := func() bool { return a.lineCommentOp.loading }
 	line := f.patchLines().fileLine(d.side, d.line)
-	ui.Text(c, fmt.Sprintf("Comment on line %s%d", either(d.side == editor.DiffOld, "L", "R"), line)).FontSize(12.5).FontWeight(600).TextColor(pal.textMuted)
-	ui.TextArea(c.Key("line_draft"), &d.text).FontSize(14).Lines(3, 3).Disabled(posting).Label("Line comment").
-		Placeholder("Leave a comment on this line").Bind(&a.lineDraftHandle).OnTextKey(func(k ui.TextKey) bool {
+	ui.Textf("Comment on line %s%d", either(d.side == editor.DiffOld, "L", "R"), line).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(pal.textMuted))
+	text := bindText(&d.text)
+	area := ui.TextArea(text).Lines(3, 3).
+		Placeholder("Leave a comment on this line").OnTextKey(func(k ui.TextKey) bool {
 		switch {
 		case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
 			d.text = k.Text()
@@ -325,18 +333,22 @@ func (a *App) lineDraftForm(c *ui.Context, f *diffFile) {
 		}
 		return false
 	})
-	if a.focusLineDraft {
-		a.focusLineDraft = false
-		a.lineDraftHandle.Focus()
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "⌘↩ to comment · Esc to cancel").FontSize(12.5).TextColor(pal.textMuted)
-		ui.Spacer(c)
-		button(c, "Cancel", neutralButton, posting).OnClick(a.cancelLineDraft)
-		button(c, either(posting, "Commenting…", "Comment"), primaryButton, !a.canPostLineComment()).
+	area.Style(style.FontSize(14)).Disabled(live(posting)).Label("Line comment").Ref(&a.lineDraftHandle)
+	ui.Watch(live(func() bool { return a.focusLineDraft }), func(focus, _ bool) {
+		if focus {
+			act(func() { a.focusLineDraft = false })
+			area.AutoFocus()
+		}
+	})
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Text("⌘↩ to comment · Esc to cancel").Style(style.FontSize(12.5), style.TextColor(pal.textMuted))
+		ui.Spacer()
+		button("Cancel", neutralButton, posting).OnClick(a.cancelLineDraft)
+		button(live(func() string { return either(posting(), "Commenting…", "Comment") }), primaryButton, func() bool { return !a.canPostLineComment() }).
 			Tooltip("Post this comment on GitHub (⌘↩)").OnClick(func() { a.startLineComment(f) })
 	})
-	if err := a.lineCommentOp.errors[a.activeIssue]; err != "" {
-		notice(c, "Comment was not posted: "+err)
-	}
+	failure := func() string { return a.lineCommentOp.errors[a.activeIssue] }
+	when(func() bool { return failure() != "" }, func() {
+		notice(live(func() string { return "Comment was not posted: " + failure() }))
+	})
 }

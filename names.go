@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -124,28 +125,25 @@ func (w *Workspace) tabRepos() []Repository {
 }
 
 // renameDialog asks for the name tabs and favorites give a repository.
-func (w *Workspace) renameDialog(c *ui.Context) {
-	if !w.rename.open {
-		return
-	}
-	t := c.Theme()
-	r := w.rename.repo
-	done := func() {
-		w.setAlias(r, w.rename.text)
-		w.rename.open = false
-	}
-	ui.Modal(c.Key("rename"), &w.rename.open, func() {
-		ui.Column(c).Width(380).Gap(10).Children(func() {
-			ui.Text(c, "Rename "+r.Name).FontSize(18).Bold()
-			ui.Text(c, "Tabs and favorites show this name for "+r.String()+". Leave it empty for the repository's own.").
-				FontSize(13).TextColor(t.TextMuted)
-			input := ui.TextInput(c, &w.rename.text).Placeholder(r.Name).Label("Name").AutoFocus()
-			if input.Submitted() {
-				done()
+func (w *Workspace) renameDialog() {
+	open := bindBool(func() bool { return w.rename.open }, func(v bool) { w.rename.open = v })
+	ui.Dialog(open, func(panel ui.Element) {
+		on(func() string { return w.rename.repo.String() }, func(string) {
+			r := w.rename.repo
+			text := bindText(&w.rename.text)
+			done := func() {
+				w.setAlias(r, text.Peek())
+				w.rename.open = false
 			}
-			ui.Row(c).Gap(8).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-				button(c, "Cancel", neutralButton, false).OnClick(func() { w.rename.open = false })
-				button(c, "Rename", primaryButton, false).OnClick(done)
+			ui.Column().Style(s.Width(380), s.Gap(10)).Children(func() {
+				ui.Text("Rename "+r.Name).Style(s.FontSize(18), s.FontWeight(s.Bold))
+				ui.Text("Tabs and favorites show this name for "+r.String()+". Leave it empty for the repository's own.").
+					Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				ui.TextInput(text).Placeholder(r.Name).OnSubmit(done).Label("Name").AutoFocus()
+				ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(8, 0, 0, 0)).Children(func() {
+					button("Cancel", neutralButton, nil).OnClick(func() { w.rename.open = false })
+					button("Rename", primaryButton, nil).OnClick(done)
+				})
 			})
 		})
 	})

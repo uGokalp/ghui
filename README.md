@@ -116,7 +116,7 @@ just release                # an Apple silicon .dmg, uploaded as a GitHub releas
 ```
 
 `AGENTS.md` describes the code, for people and coding agents.
-`third_party/mygo` is MyGo v0.11.1 with a few patches, listed there.
+`third_party/mygo` is MyGo v1.0.0-beta.9 with a few patches, listed there.
 
 ## Environment
 

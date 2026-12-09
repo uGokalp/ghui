@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -89,7 +90,7 @@ func decodeImage(data []byte) (ui.ImageSource, error) {
 }
 
 func (a *App) copyText(text string) {
-	a.services.WriteClipboard(text)
+	ui.Current().Clipboard().SetText(text)
 	a.toast = "Copied " + ellipsize(text, 60)
 }
 
@@ -103,12 +104,12 @@ func ellipsize(s string, n int) string {
 
 // branchChip is a branch's name in code, as GitHub writes them, which a
 // click copies.
-func (a *App) branchChip(c *ui.Context, name string) {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Height(22).Padding(0, 7).Radius(6).AlignItems(ui.Center).Label(name).Tooltip("Copy " + name)
-	b.Background(b.AnimateColor("bg", either(b.Hovered(), t.Accent.Alpha(0.2), t.Accent.Alpha(0.1)), quick))
-	b.OnClick(func() { a.copyText(name) }).Children(func() {
-		ui.Text(c, name).Font(codeFont).FontSize(13).TextColor(t.Accent).SingleLine().Ellipsis("…").MaxWidth(360)
+func (a *App) branchChip(name string) {
+	ui.ButtonBase().Label(name).Tooltip("Copy "+name).
+		Style(style.Height(22), style.Padding(0, 7), style.Radius(6), style.Align(style.Center),
+			style.Background(style.Palette.Accent.Alpha(0.1)), style.Hover(style.Background(style.Palette.Accent.Alpha(0.2))), eased).
+		OnClick(func() { a.copyText(name) }).Children(func() {
+		ui.Text(name).Style(style.Font(codeFont), style.FontSize(13), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(360))
 	})
 }
 
@@ -120,25 +121,21 @@ func (a *App) markdownOptions() *markdown.Options {
 				if strings.HasPrefix(url, "/") {
 					url = "https://github.com" + url
 				}
-				if m.Item("Copy Link").Chosen() {
-					a.copyText(url)
-				}
-				if m.Item("Open in Browser").Chosen() {
-					openBrowser(url)
-				}
+				m.Item("Copy Link").OnClick(func() { a.copyText(url) })
+				m.Item("Open in Browser").OnClick(func() { openBrowser(url) })
 			},
 			LoadImage: loadImage,
 			WrapCode:  true,
 			Theme:     &markdown.Theme{FontSize: discussionFontSize},
 			CodeBlock: a.codeBlock,
-			Code:      map[string]func(*ui.Context, *markdown.CodeBlockView){detailsLanguage: a.detailsBlock, openDetailsLanguage: a.detailsBlock},
+			Code:      map[string]func(*markdown.CodeBlockView){detailsLanguage: a.detailsBlock, openDetailsLanguage: a.detailsBlock},
 		}
 	}
 	return a.md
 }
 
-// linkedMarkdown is discussionMarkdown, remembered: the view builds on every
-// animated frame, and the regular expressions are its most expensive part.
+// linkedMarkdown is discussionMarkdown, remembered: the regular
+// expressions are its most expensive part.
 func (a *App) linkedMarkdown(body string) string {
 	if out, ok := a.markdownCache[body]; ok {
 		return out
@@ -162,130 +159,84 @@ const (
 	detailDescription
 	detailHeading
 	detailComments
+	detailFooter
+	detailMerge
+	detailForm
 )
 
-// detailView is the conversation, one list so that a long discussion builds
-// only the cards in view on each frame, beside the panel of its people.
-func (a *App) detailView(c *ui.Context) {
-	now := time.Now()
-	comments := a.detail.Comments
-	rows, footerAt, mergeAt := detailComments+len(comments), -1, -1
-	if a.detailFooterShown() {
-		footerAt, rows = rows, rows+1
-	}
-	if a.detail.Issue.Kind == KindPRs && a.detail.Issue.State != "" {
-		mergeAt, rows = rows, rows+1
-	}
-	rows++
-	ls := &a.detailList
-	ls.Key = func(i int) any {
-		switch {
-		case i < detailComments:
-			return i
-		case i < detailComments+len(comments) && comments[i-detailComments].ID != "":
-			return comments[i-detailComments].ID
-		case i == rows-1:
-			return -1
-		case i == footerAt:
-			return -2
-		case i == mergeAt:
-			return -3
-		}
-		return i
-	}
-	if a.jumpToComments {
-		ls.ScrollTo(detailHeading, ui.Start)
-		a.jumpToComments = false
-	}
-	pal := paletteFor(c)
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		a.detailThread(c, now, rows, footerAt, mergeAt)
-		if a.ws.detailPanel {
-			ui.Box(c).Width(1).Shrink(0).Background(pal.divider)
-			a.detailPanel(c, pal)
-		}
-	})
+// detailRow is a row of the conversation, with what it shows: a row is
+// made anew as that changes.
+type detailRow struct {
+	key      string
+	kind     int
+	head     detailHead
+	d        discussion
+	foot     detailFoot
+	issue    Issue
+	expanded bool
 }
 
-func (a *App) detailThread(c *ui.Context, now time.Time, rows, footerAt, mergeAt int) {
-	comments := a.detail.Comments
-	ls := &a.detailList
-	ui.List(c.Key("detail_"+a.kind.key()+"_"+strconv.Itoa(a.activeIssue)), ls, rows, func(i int) {
-		ui.Column(c).MaxWidth(1040).Margin(0, ui.Auto).Padding(0, 18).FillWidth().Gap(14).Children(func() {
-			switch {
-			case i == detailTop:
-				a.detailTop(c, now)
-			case i == detailDescription:
-				a.detailDescription(c, now)
-			case i == detailHeading:
-			case i < detailComments+len(comments):
-				comment := comments[i-detailComments]
-				a.discussionCard(c, discussion{id: comment.ID, author: authorName(comment.Author), avatar: comment.AuthorAvatar, bot: comment.AuthorBot, action: comment.action(now),
-					at: comment.CreatedAt, url: comment.URL, source: comment.Body, body: comment.displayBody(), reactions: comment.Reactions})
-			case i == rows-1:
-				a.commentForm(c)
-			case i == mergeAt:
-				a.mergeBox(c, now)
-			default:
-				a.detailFooter(c)
-			}
-		})
-	}).Grow(1).MinWidth(0).Gap(14).Padding(16, 0, 32)
+// detailHead is what the top of the conversation shows.
+type detailHead struct {
+	issue                                     Issue
+	number                                    int
+	singular, title, marker                   string
+	chatgptError, referenceError, detailError string
+	referenceLoading                          bool
+	referenceNumber                           int
+	labels                                    bool
 }
 
-// detailFooterShown tells whether the comments end with a note or Load more.
-func (a *App) detailFooterShown() bool {
-	return len(a.detail.Comments) == 0 && (a.detailCommentsLoading || !a.detailCommentsLoaded) || a.detail.HasNext || a.detailLoading && (a.detailLoaded || a.detailCommentsLoaded)
+// detailFoot is what the end of the comments shows.
+type detailFoot struct {
+	comments                       bool
+	loaded, total                  int
+	hasNext, loading, loadingNotes bool
+	commentsLoading, commentsGone  bool
+	note                           string
 }
 
-func (a *App) detailTop(c *ui.Context, now time.Time) {
-	t := c.Theme()
+// detailRows are the conversation's rows: the header, the description,
+// the comments, a note or Load more, the merge box and the form.
+func (a *App) detailRows() []detailRow {
 	issue := a.detail.Issue
+	now := time.Now()
 	singular := strings.ToLower(a.kind.Singular())
-	if a.chatgptReviewError != "" {
-		notice(c, a.chatgptReviewError)
-	}
-	if a.referenceLoading {
-		ui.Text(c, fmt.Sprintf("Opening #%d…", a.referenceNumber)).FontSize(13).TextColor(t.TextMuted)
-	}
-	if a.referenceError != "" {
-		notice(c, a.referenceError)
-	}
-	if a.detailError != "" {
-		notice(c, "Some "+singular+" data could not be loaded. Refresh to try again.\n"+a.detailError)
-	}
 	title := issue.Title
 	if title == "" {
 		title = fmt.Sprintf("%s #%d", a.kind.Singular(), a.activeIssue)
 	}
-	ui.RichText(c.Key("title"), ui.Span{Text: title + " "}, ui.Span{Text: fmt.Sprintf("#%d", a.activeIssue), Weight: 300, Color: t.TextMuted}).
-		FontSize(26).FontWeight(500).LineHeight(1.25).Selectable().ContextMenu(a.titleMenu(issue)).Margin(4, 0, 0, 0)
-	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Gap(6).Height(30).Padding(0, 12).Radius(15).AlignItems(ui.Center).Background(statusFill(c, issue)).TextColor(ui.Hex("#ffffff")).Children(func() {
-			ui.Icon(c, statusIcon(issue)).Size(15, 15)
-			ui.Text(c, issue.status()).FontSize(14).FontWeight(600)
-		})
-		if issue.Kind == KindPRs && issue.BaseRef != "" {
-			a.branchLine(c, issue, now)
-			return
-		}
-		ui.RichText(c, ui.Span{Text: authorName(issue.Author), Weight: 600, Color: t.Text},
-			ui.Span{Text: fmt.Sprintf(" opened this %s %s · %s%s", singular, relativeTime(issue.CreatedAt, now), plural(issue.Comments, "comment"), a.chatgptReviewMarker(issue))}).
-			FontSize(14).TextColor(t.TextMuted).Margin(0, 0, 0, 2)
-	})
-	if len(issue.Labels) > 0 && !a.ws.detailPanel {
-		ui.Row(c).Wrap().Gap(6).Children(func() {
-			for _, l := range issue.Labels {
-				labelPill(c, l)
-			}
-		})
+	rows := []detailRow{
+		{key: "top", kind: detailTop, head: detailHead{issue: issue, number: a.activeIssue, singular: singular, title: title, marker: a.chatgptReviewMarker(issue),
+			chatgptError: a.chatgptReviewError, referenceError: a.referenceError, detailError: a.detailError,
+			referenceLoading: a.referenceLoading, referenceNumber: a.referenceNumber, labels: len(issue.Labels) > 0 && !a.ws.detailPanel}},
+		{key: "description", kind: detailDescription, d: a.descriptionDiscussion(singular)},
+		{key: "heading", kind: detailHeading},
 	}
-	ui.Box(c).Height(1).FillWidth().Background(paletteFor(c).divider).Margin(2, 0)
+	for i, comment := range a.detail.Comments {
+		key := comment.ID
+		if key == "" {
+			key = "#" + strconv.Itoa(i)
+		}
+		action := comment.action(now)
+		rows = append(rows, detailRow{key: key, kind: detailComments, d: discussion{id: comment.ID, author: authorName(comment.Author), avatar: comment.AuthorAvatar, bot: comment.AuthorBot,
+			verb: strings.TrimSuffix(action, " "+relativeTime(comment.CreatedAt, now)),
+			at:   comment.CreatedAt, url: comment.URL, source: comment.Body, body: comment.displayBody(), reactions: comment.Reactions}})
+	}
+	if a.detailFooterShown() {
+		rows = append(rows, detailRow{key: "footer", kind: detailFooter, foot: detailFoot{
+			comments: len(a.detail.Comments) > 0, loaded: len(a.detail.Comments), total: issue.Comments,
+			hasNext: a.detail.HasNext, loading: a.detailLoading, loadingNotes: a.detailLoading && (a.detailLoaded || a.detailCommentsLoaded),
+			commentsLoading: a.detailCommentsLoading, commentsGone: !a.detailCommentsLoaded}})
+	}
+	if issue.Kind == KindPRs && issue.State != "" {
+		rows = append(rows, detailRow{key: "merge", kind: detailMerge, issue: issue, expanded: a.checksExpanded})
+	}
+	return append(rows, detailRow{key: "form", kind: detailForm})
 }
 
-func (a *App) detailDescription(c *ui.Context, now time.Time) {
+func (a *App) descriptionDiscussion(singular string) discussion {
 	issue := a.detail.Issue
-	singular := strings.ToLower(a.kind.Singular())
 	body := issue.Body
 	switch {
 	case !a.detailLoaded && a.detailBodyLoading:
@@ -295,76 +246,148 @@ func (a *App) detailDescription(c *ui.Context, now time.Time) {
 	case strings.TrimSpace(body) == "":
 		body = "*No description provided.*"
 	}
-	a.discussionCard(c, discussion{id: "description", author: authorName(issue.Author), avatar: issue.AuthorAvatar, bot: issue.AuthorBot, action: "opened " + relativeTime(issue.CreatedAt, now),
-		at: issue.CreatedAt, url: issue.githubURL(a.repo), source: issue.Body, body: body, reactions: issue.Reactions, association: issue.AuthorAssociation})
+	return discussion{id: "description", author: authorName(issue.Author), avatar: issue.AuthorAvatar, bot: issue.AuthorBot, verb: "opened",
+		at: issue.CreatedAt, url: issue.githubURL(a.repo), source: issue.Body, body: body, reactions: issue.Reactions, association: issue.AuthorAssociation}
 }
 
-func (a *App) detailFooter(c *ui.Context) {
-	t := c.Theme()
-	issue := a.detail.Issue
-	if len(a.detail.Comments) == 0 {
+// detailView is the conversation, one list so that a long discussion builds
+// only the cards in view, beside the panel of its people.
+func (a *App) detailView() {
+	pal := paletteFor()
+	ui.Watch(live(func() bool { return a.jumpToComments }), func(jump, _ bool) {
+		if jump {
+			act(func() { a.jumpToComments = false })
+			a.detailList.ScrollTo(detailHeading, style.Start)
+		}
+	})
+	ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+		on(func() *place { return a.detailList }, func(p *place) { a.detailThread(p) })
+		when(func() bool { return a.ws.detailPanel }, func() {
+			ui.Box().Style(style.Width(1), style.NoShrink(true), style.Background(pal.divider))
+			a.detailPanel(pal)
+		})
+	})
+}
+
+func (a *App) detailThread(p *place) {
+	list := ui.List(live(a.detailRows), func(r detailRow) string { return r.key }, func(r detailRow, _ ui.ListRow) {
+		ui.Column().Style(style.MaxWidth(1040), style.Margin(0, style.AutoMargin), style.Padding(0, 18), style.Width(style.Fill), style.Gap(14)).Children(func() {
+			switch r.kind {
+			case detailTop:
+				a.detailTop(r.head)
+			case detailDescription, detailComments:
+				a.discussionCard(r.d)
+			case detailFooter:
+				a.detailFooter(r.foot)
+			case detailMerge:
+				a.mergeBox(r.issue, r.expanded)
+			case detailForm:
+				a.commentForm()
+			}
+		})
+	}).Style(style.Grow(1), style.MinWidth(0), style.Gap(14), style.Padding(16, 0, 32))
+	keepPlace(list, p)
+}
+
+// detailFooterShown tells whether the comments end with a note or Load more.
+func (a *App) detailFooterShown() bool {
+	return len(a.detail.Comments) == 0 && (a.detailCommentsLoading || !a.detailCommentsLoaded) || a.detail.HasNext || a.detailLoading && (a.detailLoaded || a.detailCommentsLoaded)
+}
+
+func (a *App) detailTop(h detailHead) {
+	issue := h.issue
+	if h.chatgptError != "" {
+		notice(h.chatgptError)
+	}
+	if h.referenceLoading {
+		ui.Textf("Opening #%d…", h.referenceNumber).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+	}
+	if h.referenceError != "" {
+		notice(h.referenceError)
+	}
+	if h.detailError != "" {
+		notice("Some " + h.singular + " data could not be loaded. Refresh to try again.\n" + h.detailError)
+	}
+	ui.RichText(func() {
+		ui.Text(h.title + " ")
+		ui.Text(fmt.Sprintf("#%d", h.number)).Style(style.FontWeight(300), style.TextColor(style.Palette.TextMuted))
+	}).Style(style.FontSize(26), style.FontWeight(500), style.LineHeight(1.25), style.Margin(4, 0, 0, 0)).Selectable().ContextMenu(a.titleMenu(issue))
+	ui.Row().Style(style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Height(30), style.Padding(0, 12), style.Radius(15), style.Align(style.Center), style.Background(statusFill(issue)), style.TextColor(style.Hex("#ffffff"))).Children(func() {
+			ui.Icon(statusIcon(issue)).Style(style.Width(15), style.Height(15))
+			ui.Text(issue.status()).Style(style.FontSize(14), style.FontWeight(600))
+		})
+		if issue.Kind == KindPRs && issue.BaseRef != "" {
+			a.branchLine(issue)
+			return
+		}
+		ui.RichText(func() {
+			ui.Text(authorName(issue.Author)).Style(style.FontWeight(600), style.TextColor(style.Palette.Text))
+			ui.Text(live(func() string {
+				return fmt.Sprintf(" opened this %s %s · %s%s", h.singular, relativeTime(issue.CreatedAt, time.Now()), plural(issue.Comments, "comment"), h.marker)
+			}))
+		}).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.Margin(0, 0, 0, 2))
+	})
+	if h.labels {
+		ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
+			for _, l := range issue.Labels {
+				labelPill(l)
+			}
+		})
+	}
+	ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(paletteFor().divider), style.Margin(2, 0))
+}
+
+func (a *App) detailFooter(f detailFoot) {
+	if !f.comments {
 		switch {
-		case a.detailCommentsLoading:
-			ui.Text(c, "Loading comments…").FontSize(14).TextColor(t.TextMuted)
-		case !a.detailCommentsLoaded:
-			ui.Text(c, "Comments could not be loaded.").FontSize(14).TextColor(t.TextMuted)
+		case f.commentsLoading:
+			ui.Text("Loading comments…").Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
+		case f.commentsGone:
+			ui.Text("Comments could not be loaded.").Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
 		}
 	}
 	switch {
-	case a.detail.HasNext:
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			label := "Load more comments"
-			if a.detailLoading {
-				label = "Loading…"
-			}
-			button(c, label, neutralButton, a.detailLoading).OnClick(func() { a.startDetailFetch(true) })
-			ui.Text(c, fmt.Sprintf("%d of %d comments loaded", len(a.detail.Comments), issue.Comments)).FontSize(13).TextColor(t.TextMuted)
+	case f.hasNext:
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			button(either(f.loading, "Loading…", "Load more comments"), neutralButton, func() bool { return f.loading }).OnClick(func() { a.startDetailFetch(true) })
+			ui.Textf("%d of %d comments loaded", f.loaded, f.total).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 		})
-	case a.detailLoading && (a.detailLoaded || a.detailCommentsLoaded):
-		message := "Loading description…"
-		if a.detailCommentsLoading {
-			message = "Loading comments…"
-		}
-		ui.Text(c, message).FontSize(13).TextColor(t.TextMuted)
+	case f.loadingNotes:
+		ui.Text(either(f.commentsLoading, "Loading comments…", "Loading description…")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 	}
 }
 
 // statusFill is the fill of a state's pill: its color, deepened in the dark
 // so that white reads on it, as GitHub's.
-func statusFill(c *ui.Context, issue Issue) ui.Color {
+func statusFill(issue Issue) style.Color {
 	col := statusColor(issue)
-	if paletteFor(c).dark {
-		return mix(col, ui.RGB(0, 0, 0), 0.3)
+	if paletteFor().dark {
+		return mix(col, style.RGB(0, 0, 0), 0.3)
 	}
 	return col
 }
 
 // discussion is the description of an issue or pull request, or a comment
-// on it, as its card shows it.
+// on it, as its card shows it: what its author did (verb), and when (at).
 type discussion struct {
-	id, author, avatar, action, at, url string
-	source, body                        string
-	association                         string
-	bot                                 bool
-	reactions                           []ReactionGroup
+	id, author, avatar, verb, at, url string
+	source, body                      string
+	association                       string
+	bot                               bool
+	reactions                         []ReactionGroup
 }
+
+func (d discussion) action() string { return d.verb + " " + relativeTime(d.at, time.Now()) }
 
 func (a *App) discussionMenu(m *ui.Menu, d discussion) {
 	if d.url != "" {
-		if m.Item("Copy Link").Chosen() {
-			a.copyText(d.url)
-		}
-		if m.Item("Open on GitHub").Chosen() {
-			openBrowser(d.url)
-		}
+		m.Item("Copy Link").OnClick(func() { a.copyText(d.url) })
+		m.Item("Open on GitHub").OnClick(func() { openBrowser(d.url) })
 		m.Separator()
 	}
-	if m.Item("Copy Text").Disabled(strings.TrimSpace(d.source) == "").Chosen() {
-		a.copyText(d.source)
-	}
-	if m.Item("Quote Reply").Disabled(strings.TrimSpace(d.source) == "").Chosen() {
-		a.quoteReply(d.source)
-	}
+	m.Item("Copy Text").Disabled(strings.TrimSpace(d.source) == "").OnClick(func() { a.copyText(d.source) })
+	m.Item("Quote Reply").Disabled(strings.TrimSpace(d.source) == "").OnClick(func() { a.quoteReply(d.source) })
 }
 
 // quoteReply quotes text in the comment being written, as GitHub's Quote
@@ -378,41 +401,44 @@ func (a *App) quoteReply(text string) {
 	a.setCommentDraft(a.activeIssue, draft+quoted)
 }
 
-func (a *App) discussionCard(c *ui.Context, d discussion) {
-	t := c.Theme()
-	pal := paletteFor(c)
-	ui.Column(c.Key(d.id)).Radius(8).Border(1, pal.text.Alpha(0.12)).Clip().Children(func() {
-		head := ui.Row(c).Height(42).Padding(0, 8, 0, 10).Gap(6).AlignItems(ui.Center).Background(pal.chip).
-			BorderWidth(0, 0, 1, 0).BorderColor(pal.text.Alpha(0.12)).ContextMenu(func(m *ui.Menu) { a.discussionMenu(m, d) })
+func (a *App) discussionCard(d discussion) {
+	pal := paletteFor()
+	edge := pal.text.Alpha(0.12)
+	ui.Column().Style(style.Radius(8), style.BorderWidth(1), style.BorderColor(edge), style.Overflow(style.Clip)).Children(func() {
+		head := ui.Row().Style(style.Height(42), style.Padding(0, 8, 0, 10), style.Gap(6), style.Align(style.Center), style.Background(pal.chip),
+			style.BorderColor(edge), style.BorderWidth(0, 0, 1, 0)).ContextMenu(func(m *ui.Menu) { a.discussionMenu(m, d) })
 		head.Children(func() {
-			ui.Avatar(c, d.author, a.ws.avatar(d.avatar)).Size(24, 24).Shrink(0)
-			ui.Text(c, d.author).FontSize(14.5).FontWeight(650).SingleLine().Shrink(0).Margin(0, 0, 0, 2)
+			a.personAvatar(d.author, d.avatar, 24, "")
+			ui.Text(d.author).Style(style.FontSize(14.5), style.FontWeight(650), style.SingleLine(true), style.NoShrink(true), style.Margin(0, 0, 0, 2))
 			if d.bot {
-				outlineBadge(c, "bot")
+				outlineBadge("bot")
 			}
-			when := ui.ButtonBase(c.Key("when")).Height(24).Padding(0, 4).Radius(5).AlignItems(ui.Center).Label(d.action).Shrink(1).MinWidth(0)
+			action := live(d.action)
 			tip := formatTimestamp(d.at)
+			fill := style.Of(style.Background(style.Transparent))
 			if d.url != "" {
 				tip += "\nClick to copy the link"
-				when.OnClick(func() { a.copyText(d.url) })
-				when.Cursor(ui.CursorPointer)
+				fill = style.Of(hoverFill(pal.rowHover), style.Cursor(style.CursorPointer))
 			}
-			when.Tooltip(tip)
-			when.Background(when.AnimateColor("bg", either(when.Hovered() && d.url != "", pal.rowHover, ui.Transparent), quick))
-			when.Children(func() {
-				ui.Text(c, d.action).FontSize(13.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+			stamp := ui.ButtonBase().Label(action).Tooltip(tip).
+				Style(style.Height(24), style.Padding(0, 4), style.Radius(5), style.Align(style.Center), style.Shrink(1), style.MinWidth(0), fill)
+			if d.url != "" {
+				stamp.OnClick(func() { a.copyText(d.url) })
+			}
+			stamp.Children(func() {
+				ui.Text(action).Style(style.FontSize(13.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 			})
-			ui.Spacer(c)
-			associationBadge(c, d.association)
-			more := ui.ButtonBase(c.Key("more")).Size(28, 26).Radius(6).Center().Label("Comment actions").Tooltip("Copy link, copy text, quote reply")
-			more.Background(more.AnimateColor("bg", either(more.Hovered(), pal.rowHover, ui.Transparent), quick)).TextColor(pal.textMuted)
-			more.Menu(func(m *ui.Menu) { a.discussionMenu(m, d) }).Children(func() { ui.Icon(c, iconMore).Size(16, 16) })
+			ui.Spacer()
+			associationBadge(d.association)
+			ui.ButtonBase().Label("Comment actions").Tooltip("Copy link, copy text, quote reply").
+				Style(style.Width(28), style.Height(26), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.TextColor(pal.textMuted), hoverFill(pal.rowHover)).
+				Menu(func(m *ui.Menu) { a.discussionMenu(m, d) }).Children(func() { ui.Icon(iconMore).Style(style.Width(16), style.Height(16)) })
 		})
-		ui.Column(c).Padding(14, 16, 16).Children(func() {
-			markdown.View(c, a.linkedMarkdown(d.body), a.markdownOptions())
+		ui.Column().Style(style.Padding(14, 16, 16)).Children(func() {
+			markdown.View(a.linkedMarkdown(d.body), a.markdownOptions())
 		})
 		if len(d.reactions) > 0 {
-			reactionRow(c, d.reactions)
+			reactionRow(d.reactions)
 		}
 	})
 }
@@ -462,34 +488,36 @@ func (g ReactionGroup) description() string {
 	return text
 }
 
-func reactionRow(c *ui.Context, groups []ReactionGroup) {
-	t := c.Theme()
-	ui.Row(c).Wrap().Gap(6).Padding(0, 14, 10).Children(func() {
+func reactionRow(groups []ReactionGroup) {
+	ui.Row().Style(style.Wrap(true), style.Gap(6), style.Padding(0, 14, 10)).Children(func() {
 		for _, content := range reactionContents {
 			for _, g := range groups {
 				if g.Content != content || g.Total <= 0 {
 					continue
 				}
-				background, border, color := t.Surface, t.Border, t.TextMuted
+				background, border, color := style.Palette.Surface, style.Palette.Border, style.Palette.TextMuted
 				if g.ViewerHasReacted {
-					background, border, color = ui.RGBA(9, 105, 218, 0.12), blue, blue
+					background, border, color = style.RGBA(9, 105, 218, 0.12), blue, blue
 				}
-				ui.Text(c, fmt.Sprintf("%s %d", reactionEmoji[content], g.Total)).FontSize(13).TextColor(color).
-					Padding(3, 10).Radius(13).Background(background).Border(1, border).Tooltip(g.description())
+				ui.Textf("%s %d", reactionEmoji[content], g.Total).Style(style.FontSize(13), style.TextColor(color), style.Padding(3, 10), style.Radius(13), style.Background(background), style.BorderWidth(1), style.BorderColor(border)).Tooltip(g.description())
 				break
 			}
 		}
 	})
 }
 
-func (a *App) commentForm(c *ui.Context) {
-	t := c.Theme()
+func (a *App) commentForm() {
 	number := a.activeIssue
-	posting := a.postingComment()
-	ui.Column(c.Key(fmt.Sprintf("new_comment_%s_%d", a.kind.key(), number))).Gap(10).Margin(8, 0, 0, 0).Children(func() {
-		ui.Text(c, "Add a comment").FontSize(16).Bold()
-		draft := a.drafts()[number]
-		area := ui.TextArea(c, &draft).FontSize(discussionFontSize).Lines(5, 16).Disabled(posting).Label("Comment").Placeholder("Use Markdown to format your comment").Bind(&a.commentHandle).
+	ui.Column().Style(style.Gap(10), style.Margin(8, 0, 0, 0)).Children(func() {
+		ui.Text("Add a comment").Style(style.FontSize(16), style.FontWeight(style.Bold))
+		draft := ui.NewSignal(a.drafts()[number])
+		ui.Watch(draft.Get, func(text, _ string) {
+			if a.drafts()[number] != text {
+				act(func() { a.setCommentDraft(number, text) })
+			}
+		})
+		ui.Watch(live(func() string { return a.drafts()[number] }), func(text, _ string) { draft.Set(text) })
+		area := ui.TextArea(draft).Lines(5, 16).Placeholder("Use Markdown to format your comment").
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEnter && k.Mods == ui.Cmd {
 					a.setCommentDraft(number, k.Text())
@@ -498,36 +526,38 @@ func (a *App) commentForm(c *ui.Context) {
 				}
 				return false
 			})
-		if area.Changed() {
-			a.setCommentDraft(number, draft)
-		}
-		if a.focusCommentBox {
-			a.focusCommentBox = false
-			a.commentHandle.Focus()
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Markdown is supported · ⌘↩ to comment").FontSize(13).TextColor(t.TextMuted)
-			ui.Spacer(c)
-			a.closeButton(c)
-			label := "Comment"
-			if posting {
-				label = "Commenting…"
+		area.Style(style.FontSize(discussionFontSize)).Disabled(live(a.postingComment)).Label("Comment").Ref(&a.commentHandle)
+		ui.Watch(live(func() bool { return a.focusCommentBox }), func(focus, _ bool) {
+			if focus {
+				act(func() { a.focusCommentBox = false })
+				area.AutoFocus()
 			}
-			tip := "Post this comment to GitHub (⌘↩ / Ctrl+Enter)"
-			if a.commentOp.loading && !posting {
-				tip = "Another comment is still being posted."
-			}
-			button(c.Key("comment"), label, primaryButton, !a.canAddComment()).Tooltip(tip).
+		})
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Text("Markdown is supported · ⌘↩ to comment").Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+			ui.Spacer()
+			a.closeButton()
+			label := live(func() string { return either(a.postingComment(), "Commenting…", "Comment") })
+			tip := live(func() string {
+				if a.commentOp.loading && !a.postingComment() {
+					return "Another comment is still being posted."
+				}
+				return "Post this comment to GitHub (⌘↩ / Ctrl+Enter)"
+			})
+			button(label, primaryButton, func() bool { return !a.canAddComment() }).Tooltip(tip).
 				Label(fmt.Sprintf("Comment on %s #%d", strings.ToLower(a.kind.Singular()), number)).OnClick(a.startAddComment)
 		})
-		if err := a.closeOp.errors[number]; a.kind == KindIssues && err != "" {
-			notice(c, "Issue could not be closed: "+err)
-		}
-		if err := a.closePROp.errors[number]; a.kind == KindPRs && err != "" {
-			notice(c, "Pull request could not be closed: "+err)
-		}
-		if err := a.commentOp.errors[number]; err != "" {
-			notice(c, "Comment was not posted: "+err)
+		for _, e := range []struct {
+			failure func() string
+			prefix  string
+		}{
+			{func() string { return either(a.kind == KindIssues, a.closeOp.errors[number], "") }, "Issue could not be closed: "},
+			{func() string { return either(a.kind == KindPRs, a.closePROp.errors[number], "") }, "Pull request could not be closed: "},
+			{func() string { return a.commentOp.errors[number] }, "Comment was not posted: "},
+		} {
+			when(func() bool { return e.failure() != "" }, func() {
+				notice(live(func() string { return e.prefix + e.failure() }))
+			})
 		}
 	})
 }
@@ -542,43 +572,43 @@ func (a *App) setCommentDraft(number int, text string) {
 
 // closeButton closes an open issue or pull request from beside Comment,
 // as GitHub's.
-func (a *App) closeButton(c *ui.Context) {
-	issue := a.detail.Issue
-	if issue.State != "OPEN" || issue.Kind != a.kind {
-		return
-	}
-	if issue.Kind == KindPRs {
-		label := "Close pull request"
-		if a.closingPR() {
-			label = "Closing…"
+func (a *App) closeButton() {
+	on(func() ItemKind {
+		if issue := a.detail.Issue; issue.State == "OPEN" && issue.Kind == a.kind {
+			return issue.Kind
 		}
-		button(c.Key("close"), label, neutralButton, !a.canClosePR()).Tooltip("Close this pull request without merging on GitHub.").
-			Label(fmt.Sprintf("Close pull request #%d without merging", issue.Number)).OnClick(a.startClose)
-		return
-	}
-	label := "Close issue"
-	if a.closingIssue() {
-		label = "Closing…"
-	}
-	button(c.Key("close"), label, neutralButton, !a.canCloseIssue()).Tooltip("Close this issue as completed on GitHub.").
-		Label(fmt.Sprintf("Close issue #%d", issue.Number)).OnClick(a.startClose)
+		return -1
+	}, func(kind ItemKind) {
+		number := a.detail.Issue.Number
+		switch kind {
+		case KindPRs:
+			button(live(func() string { return either(a.closingPR(), "Closing…", "Close pull request") }), neutralButton, func() bool { return !a.canClosePR() }).
+				Tooltip("Close this pull request without merging on GitHub.").
+				Label(fmt.Sprintf("Close pull request #%d without merging", number)).OnClick(a.startClose)
+		case KindIssues:
+			button(live(func() string { return either(a.closingIssue(), "Closing…", "Close issue") }), neutralButton, func() bool { return !a.canCloseIssue() }).
+				Tooltip("Close this issue as completed on GitHub.").
+				Label(fmt.Sprintf("Close issue #%d", number)).OnClick(a.startClose)
+		}
+	})
 }
 
 // codeBlock is a code block as GitHub draws them: the code on a quiet
 // fill, with a button copying it at the top right.
-func (a *App) codeBlock(c *ui.Context, b *markdown.CodeBlockView) {
-	pal := paletteFor(c)
-	fill := either(pal.dark, ui.RGBA(0, 0, 0, 0.22), ui.Hex("#f6f8fa"))
-	box := ui.Column(c.Key("code")).Background(fill).Radius(6).AlignSelf(ui.Stretch).Role(ui.RoleGroup).Label(codeLabel(b.Language))
+func (a *App) codeBlock(b *markdown.CodeBlockView) {
+	pal := paletteFor()
+	fill := either(pal.dark, style.RGBA(0, 0, 0, 0.22), style.Hex("#f6f8fa"))
+	box := ui.Column().Style(style.Background(fill), style.Radius(6), style.AlignSelf(style.Stretch)).Role(ui.RoleGroup).Label(codeLabel(b.Language)).Group()
 	box.Children(func() {
-		ui.Column(c).Padding(9, 40, 0, 0).Children(func() { b.Body(c) })
-		copy := ui.ButtonBase(c.Key("copy")).Size(30, 30).Radius(6).Center().Label("Copy code").Tooltip("Copy").Disabled(b.Open).
-			Attach(ui.AnchorTopRight, ui.AnchorTopRight).Top(7).Right(8)
-		copy.Background(copy.AnimateColor("bg", either(copy.Hovered(), pal.rowHover, fill), quick)).Border(1, pal.text.Alpha(0.14))
-		copy.Opacity(copy.Animate("shown", either(box.Hovered() || copy.Focused(), float32(1), 0), 120*time.Millisecond))
-		code := b.Code()
-		copy.OnClick(func() { a.copyText(strings.TrimRight(code, "\n")) }).Children(func() {
-			ui.Icon(c, iconCopy).Size(14, 14).TextColor(pal.textMuted)
+		ui.Column().Style(style.Padding(9, 40, 0, 0)).Children(func() { b.Body() })
+		ui.ButtonBase().Label("Copy code").Tooltip("Copy").Disabled(b.Open).
+			Style(style.Width(30), style.Height(30), style.Radius(6), style.Align(style.Center), style.Justify(style.Center),
+				style.Attach(style.AnchorTopRight, style.AnchorTopRight), style.Top(7), style.Right(8),
+				style.Background(fill), style.Hover(style.Background(pal.rowHover)), style.BorderWidth(1), style.BorderColor(pal.text.Alpha(0.14)),
+				style.Opacity(0), style.GroupHover(style.Opacity(1)), style.Focused(style.Opacity(1)),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Opacity: true, Colors: true})).
+			OnClick(func() { a.copyText(strings.TrimRight(b.Code(), "\n")) }).Children(func() {
+			ui.Icon(iconCopy).Style(style.Width(14), style.Height(14), style.TextColor(pal.textMuted))
 		})
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -118,16 +119,16 @@ func withBenchDB(b *testing.B) {
 	b.Cleanup(resetBenchDatabase)
 }
 
-func downStep(tt *ui.Tester, list *ui.ListState, x, y, mag float32) float32 {
+func downStep(tt tester, list *place, x, y, mag float32) float32 {
 	step := -mag
-	tt.Scroll(x, y, 0, step)
+	tt.Scroll(ui.Point{X: x, Y: y}, 0, step)
 	tt.Advance(16 * time.Millisecond)
 	if first, _ := list.Visible(); first == 0 {
 		step = mag
-		tt.Scroll(x, y, 0, step)
+		tt.Scroll(ui.Point{X: x, Y: y}, 0, step)
 		tt.Advance(16 * time.Millisecond)
 	}
-	list.ScrollTo(0, ui.Start)
+	list.ScrollTo(0, style.Start)
 	tt.Advance(300 * time.Millisecond)
 	return step
 }
@@ -204,9 +205,9 @@ func BenchmarkListViewScroll1000(b *testing.B) {
 	a.loading = false
 	a.listReceived = true
 	var buildTotal time.Duration
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(func() {
 		s := time.Now()
-		a.ws.view(c)
+		a.ws.view()
 		buildTotal += time.Since(s)
 	}, 1280, 860)
 	tt.Advance(300 * time.Millisecond)
@@ -219,7 +220,7 @@ func BenchmarkListViewScroll1000(b *testing.B) {
 		if (i/40)%2 == 1 {
 			dy = -step
 		}
-		tt.Scroll(700, 450, 0, dy)
+		tt.Scroll(ui.Point{X: 700, Y: 450}, 0, dy)
 		tt.Advance(16 * time.Millisecond)
 	}
 	b.ReportMetric(float64(buildTotal.Nanoseconds())/float64(b.N), "build-ns/op")
@@ -238,13 +239,13 @@ func BenchmarkDetailViewScroll100(b *testing.B) {
 	a.detailLoaded = true
 	a.detailCommentsLoaded = true
 	var buildTotal time.Duration
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(func() {
 		s := time.Now()
-		a.ws.view(c)
+		a.ws.view()
 		buildTotal += time.Since(s)
 	}, 1280, 860)
 	tt.Advance(300 * time.Millisecond)
-	step := downStep(tt, &a.detailList, 700, 450, 260)
+	step := downStep(tt, a.detailList, 700, 450, 260)
 	buildTotal = 0
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -253,7 +254,7 @@ func BenchmarkDetailViewScroll100(b *testing.B) {
 		if (i/35)%2 == 1 {
 			dy = -step
 		}
-		tt.Scroll(700, 450, 0, dy)
+		tt.Scroll(ui.Point{X: 700, Y: 450}, 0, dy)
 		tt.Advance(16 * time.Millisecond)
 	}
 	b.ReportMetric(float64(buildTotal.Nanoseconds())/float64(b.N), "build-ns/op")
@@ -312,25 +313,25 @@ func BenchmarkDiffPrepareAndScroll60Files(b *testing.B) {
 	a.setDiffFiles(raw)
 
 	var buildTotal, frameBuild, worstBuild time.Duration
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(func() {
 		s := time.Now()
-		a.ws.view(c)
+		a.ws.view()
 		d := time.Since(s)
 		buildTotal += d
 		frameBuild += d
 	}, 1440, 900)
 	tt.Advance(300 * time.Millisecond)
-	step := downStep(tt, &a.diffList, 900, 500, 480)
+	step := downStep(tt, a.diffList, 900, 500, 480)
 	buildTotal, worstBuild = 0, 0
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
 		if a.diffList.AtEnd() {
-			a.diffList = ui.ListState{}
+			a.diffList.ScrollTo(0, style.Start)
 		}
 		frameBuild = 0
-		tt.Scroll(900, 500, 0, step)
+		tt.Scroll(ui.Point{X: 900, Y: 500}, 0, step)
 		if frameBuild > worstBuild {
 			worstBuild = frameBuild
 		}

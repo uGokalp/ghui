@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -124,109 +125,139 @@ func requestedFrom(issue Issue) []string {
 
 const detailPanelWidth = 260
 
+// panelPeople is what the panel shows of an item, which makes it anew as
+// it changes.
+type panelPeople struct {
+	kind         ItemKind
+	loaded       bool
+	reviewers    []Reviewer
+	assignees    []string
+	labels       []Label
+	milestone    string
+	participants []string
+	avatars      map[string]string
+}
+
 // detailPanel is GitHub's sidebar beside a conversation: who reviews and
 // who is assigned, the labels, the milestone and who takes part.
-func (a *App) detailPanel(c *ui.Context, pal *palette) {
-	issue := a.detail.Issue
-	loaded := a.detailLoaded
-	ui.Scroll(c.Key("detail_panel")).Width(detailPanelWidth).Shrink(0).Padding(14, 18, 24, 16).Children(func() {
-		ui.Column(c).Gap(0).Children(func() {
-			if issue.Kind == KindPRs {
-				panelSection(c, pal, "Reviewers", func() {
-					switch {
-					case len(issue.Reviewers) > 0:
-						for _, r := range issue.Reviewers {
-							a.reviewerRow(c, pal, issue, r)
-						}
-					case loaded:
-						panelEmpty(c, pal, "No reviews")
-					default:
-						panelEmpty(c, pal, "Loading…")
-					}
-				})
-			}
-			panelSection(c, pal, "Assignees", func() {
-				if len(issue.Assignees) == 0 {
-					panelEmpty(c, pal, "No one assigned")
-				}
-				for _, login := range issue.Assignees {
-					a.personRow(c, pal, issue, login, func() {})
-				}
-			})
-			panelSection(c, pal, "Labels", func() {
-				if len(issue.Labels) == 0 {
-					panelEmpty(c, pal, "None yet")
-					return
-				}
-				ui.Row(c).Wrap().Gap(6).Children(func() {
-					for _, l := range issue.Labels {
-						labelPill(c, l)
-					}
-				})
-			})
-			panelSection(c, pal, "Milestone", func() {
-				if issue.Milestone == "" {
-					panelEmpty(c, pal, "No milestone")
-					return
-				}
-				ui.Text(c, issue.Milestone).FontSize(13).TextColor(pal.text)
-			})
-			if len(issue.Participants) > 0 {
-				panelSection(c, pal, plural(len(issue.Participants), "participant"), func() {
-					ui.Row(c).Wrap().Gap(4).Children(func() {
-						for _, login := range issue.Participants {
-							ui.Avatar(c, login, a.ws.avatar(issue.Avatars[login])).Size(24, 24).Tooltip(login)
-						}
-					})
-				})
-			}
+func (a *App) detailPanel(pal *palette) {
+	people := func() any {
+		issue := a.detail.Issue
+		return panelPeople{kind: issue.Kind, loaded: a.detailLoaded, reviewers: issue.Reviewers, assignees: issue.Assignees,
+			labels: issue.Labels, milestone: issue.Milestone, participants: issue.Participants, avatars: issue.Avatars}
+	}
+	ui.ScrollView().Style(s.Width(detailPanelWidth), s.NoShrink(true), s.Padding(14, 18, 24, 16)).Children(func() {
+		ui.Column().Style(s.Gap(0)).Children(func() {
+			on(people, func(v any) { a.panelSections(pal, v.(panelPeople)) })
 		})
 	})
 }
 
-func panelSection(c *ui.Context, pal *palette, title string, body func()) {
-	ui.Column(c).Gap(8).Padding(12, 0).Children(func() {
-		ui.Text(c, title).FontSize(12).FontWeight(650).TextColor(pal.textMuted)
+func (a *App) panelSections(pal *palette, p panelPeople) {
+	if p.kind == KindPRs {
+		panelSection(pal, "Reviewers", func() {
+			switch {
+			case len(p.reviewers) > 0:
+				for _, r := range p.reviewers {
+					a.reviewerRow(pal, p.avatars, r)
+				}
+			case p.loaded:
+				panelEmpty(pal, "No reviews")
+			default:
+				panelEmpty(pal, "Loading…")
+			}
+		})
+	}
+	panelSection(pal, "Assignees", func() {
+		if len(p.assignees) == 0 {
+			panelEmpty(pal, "No one assigned")
+		}
+		for _, login := range p.assignees {
+			a.personRow(pal, p.avatars, login, func() {})
+		}
+	})
+	panelSection(pal, "Labels", func() {
+		if len(p.labels) == 0 {
+			panelEmpty(pal, "None yet")
+			return
+		}
+		ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+			for _, l := range p.labels {
+				labelPill(l)
+			}
+		})
+	})
+	panelSection(pal, "Milestone", func() {
+		if p.milestone == "" {
+			panelEmpty(pal, "No milestone")
+			return
+		}
+		ui.Text(p.milestone).Style(s.FontSize(13), s.TextColor(pal.text))
+	})
+	if len(p.participants) > 0 {
+		panelSection(pal, plural(len(p.participants), "participant"), func() {
+			ui.Row().Style(s.Wrap(true), s.Gap(4)).Children(func() {
+				for _, login := range p.participants {
+					a.personAvatar(login, p.avatars[login], 24, login)
+				}
+			})
+		})
+	}
+}
+
+// personAvatar is login's picture, side DIPs wide, from url once it has
+// loaded, and their initials until then.
+func (a *App) personAvatar(login, url string, side float32, tip string) {
+	on(func() *ui.Bitmap { return a.ws.avatar(url) }, func(bmp *ui.Bitmap) {
+		el := ui.Avatar(login, bmp).Style(s.Width(side), s.Height(side), s.NoShrink(true))
+		if tip != "" {
+			el.Tooltip(tip)
+		}
+	})
+}
+
+func panelSection(pal *palette, title string, body func()) {
+	ui.Column().Style(s.Gap(8), s.Padding(12, 0)).Children(func() {
+		ui.Text(title).Style(s.FontSize(12), s.FontWeight(650), s.TextColor(pal.textMuted))
 		body()
 	})
-	ui.Box(c).Height(1).FillWidth().Background(pal.divider)
+	ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(pal.divider))
 }
 
-func panelEmpty(c *ui.Context, pal *palette, text string) {
-	ui.Text(c, text).FontSize(13).TextColor(pal.textFaint)
+func panelEmpty(pal *palette, text string) {
+	ui.Text(text).Style(s.FontSize(13), s.TextColor(pal.textFaint))
 }
 
-func (a *App) personRow(c *ui.Context, pal *palette, issue Issue, login string, trailing func()) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(24).Children(func() {
-		ui.Avatar(c, login, a.ws.avatar(issue.Avatars[login])).Size(20, 20).Shrink(0)
-		ui.Text(c, login).FontSize(13).FontWeight(550).TextColor(pal.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+func (a *App) personRow(pal *palette, avatars map[string]string, login string, trailing func()) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinHeight(24)).Children(func() {
+		a.personAvatar(login, avatars[login], 20, "")
+		ui.Text(login).Style(s.FontSize(13), s.FontWeight(550), s.TextColor(pal.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 		trailing()
 	})
 }
 
-func (a *App) reviewerRow(c *ui.Context, pal *palette, issue Issue, r Reviewer) {
+func (a *App) reviewerRow(pal *palette, avatars map[string]string, r Reviewer) {
 	trailing := func() {
 		if r.CodeOwner {
-			ui.Icon(c, iconShield).Size(13, 13).TextColor(pal.textMuted).Shrink(0).Tooltip("Code owner")
+			ui.Icon(iconShield).Style(s.Width(13), s.Height(13), s.TextColor(pal.textMuted), s.NoShrink(true)).Tooltip("Code owner")
 		}
 		svg, color, tip := reviewerState(pal, r)
-		ui.Icon(c, svg).Size(14, 14).TextColor(color).Shrink(0).Tooltip(tip)
+		ui.Icon(svg).Style(s.Width(14), s.Height(14), s.TextColor(color), s.NoShrink(true)).Tooltip(tip)
 	}
 	if !r.Team {
-		a.personRow(c, pal, issue, r.name(), trailing)
+		a.personRow(pal, avatars, r.name(), trailing)
 		return
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(24).Children(func() {
-		ui.Row(c).Size(20, 20).Radius(5).Center().Background(pal.chip).Shrink(0).Children(func() {
-			ui.Icon(c, iconTeam).Size(13, 13).TextColor(pal.textMuted)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinHeight(24)).Children(func() {
+		ui.Row().Style(s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Background(pal.chip), s.NoShrink(true)).Children(func() {
+			ui.Icon(iconTeam).Style(s.Width(13), s.Height(13), s.TextColor(pal.textMuted))
 		})
-		ui.Text(c, r.name()).FontSize(13).FontWeight(550).TextColor(either(r.Login == "", pal.textMuted, pal.text)).
-			SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(r.name())
+		ui.Text(r.name()).Style(s.FontSize(13), s.FontWeight(550), s.TextColor(either(r.Login == "", pal.textMuted, pal.text)), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateMiddle().Tooltip(r.name())
 		trailing()
 	})
 }
 
-func reviewerState(pal *palette, r Reviewer) (*ui.SVG, ui.Color, string) {
+func reviewerState(pal *palette, r Reviewer) (*ui.SVG, s.Color, string) {
 	switch r.State {
 	case "APPROVED":
 		return iconCheck, pal.addText, "Approved"

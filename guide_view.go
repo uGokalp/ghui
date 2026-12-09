@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -150,12 +151,12 @@ func (a *App) showGuideStop(i int) {
 		job.visited[a.guideStop] = true
 	}
 	a.guideStop = i
-	a.guideList = ui.ListState{}
+	a.guideList = newPlace()
 }
 
 func (a *App) resetGuideStop() {
 	a.guideStop, a.guideFiles = 0, nil
-	a.guideList = ui.ListState{}
+	a.guideList = newPlace()
 }
 
 // guideFile is the file of one hunk, as a stop shows it, kept so that its
@@ -186,21 +187,20 @@ func (a *App) guideFile(ref hunkRef) *diffFile {
 
 // ---- The sidebar ----
 
-func (a *App) diffModeTabs(c *ui.Context) {
-	mode := b2i(a.guideShown)
-	ui.Row(c).Padding(0, 10, 8).Children(func() {
-		tabs(c, "diff_mode", &mode, "Files or guide", []float32{106, 106}, []string{"Files", "Guide"}, func(i int) {
+func (a *App) diffModeTabs() {
+	ui.Row().Style(s.Padding(0, 10, 8)).Children(func() {
+		tabs(func() int { return b2i(a.guideShown) }, "Files or guide", []float32{106, 106}, []string{"Files", "Guide"}, func(i int) {
 			if (i == 1) != a.guideShown {
 				a.toggleGuide()
 			}
-		}, func(i int, on bool) {
-			tabIcon(c, either(i == 0, iconFile, iconGuide), on)
-			tabLabel(c, either(i == 0, "Files", "Guide"), on)
+		}, func(i int, on func() bool) {
+			tabIcon(either(i == 0, iconFile, iconGuide), on)
+			tabLabel(either(i == 0, "Files", "Guide"), on)
 		})
 	})
 }
 
-func importanceColor(pal *palette, importance string) ui.Color {
+func importanceColor(pal *palette, importance string) s.Color {
 	switch importance {
 	case "critical":
 		return pal.delText
@@ -210,208 +210,259 @@ func importanceColor(pal *palette, importance string) ui.Color {
 	return blue
 }
 
-func (a *App) guideSidebar(c *ui.Context, pal *palette) {
+// guideState is what decides the structure of a guide's views: the job,
+// its guide, and whether it is being written.
+type guideState struct {
+	job     *guideJob
+	guide   *guide
+	loading bool
+	err     string
+}
+
+func (a *App) guideStateNow() guideState {
 	job := a.guideJob()
-	ui.Column(c.Key("guide_side")).Grow(1).MinHeight(0).Children(func() {
-		if job == nil || job.guide == nil {
-			ui.Text(c, either(job != nil && job.loading, "Writing the guide…", "No guide yet.")).FontSize(13).TextColor(pal.textMuted).Padding(6, 0, 0, 22)
-			return
-		}
-		g := job.guide
-		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(2, 10, 12).Gap(2).Children(func() {
-				ui.Column(c).Padding(4, 10, 10).Gap(4).Children(func() {
-					ui.Text(c, g.Title).FontSize(13.5).FontWeight(650)
-					ui.Text(c, strings.ReplaceAll(g.Summary, "`", "")).FontSize(12.5).TextColor(pal.textMuted)
-				})
-				place := 0
-				for _, ch := range g.Chapters {
-					ui.Text(c, ch.Title).FontSize(11.5).FontWeight(650).TextColor(pal.textFaint).Padding(10, 0, 4, 10)
-					for _, s := range ch.Stops {
-						i := place
-						a.guideRow(c, pal, i, s.Title, importanceColor(pal, s.Importance), job.read(i, a.guideStop), "")
-						place++
+	if job == nil {
+		return guideState{}
+	}
+	return guideState{job, job.guide, job.loading, job.err}
+}
+
+func (a *App) guideSidebar(pal *palette) {
+	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		on(a.guideStateNow, func(shown guideState) {
+			job, g := shown.job, shown.guide
+			if g == nil {
+				ui.Text(either(shown.loading, "Writing the guide…", "No guide yet.")).Style(s.FontSize(13), s.TextColor(pal.textMuted), s.Padding(6, 0, 0, 22))
+				return
+			}
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Padding(2, 10, 12), s.Gap(2)).Children(func() {
+					ui.Column().Style(s.Padding(4, 10, 10), s.Gap(4)).Children(func() {
+						ui.Text(g.Title).Style(s.FontSize(13.5), s.FontWeight(650))
+						ui.Text(strings.ReplaceAll(g.Summary, "`", "")).Style(s.FontSize(12.5), s.TextColor(pal.textMuted))
+					})
+					place := 0
+					for _, ch := range g.Chapters {
+						ui.Text(ch.Title).Style(s.FontSize(11.5), s.FontWeight(650), s.TextColor(pal.textFaint), s.Padding(10, 0, 4, 10))
+						for _, stop := range ch.Stops {
+							a.guideRow(pal, job, place, stop.Title, importanceColor(pal, stop.Importance), "")
+							place++
+						}
 					}
-				}
-				if len(g.others) > 0 {
-					ui.Box(c).Height(1).Background(pal.divider).Margin(8, 10)
-					a.guideRow(c, pal, place, "Other changes", pal.textFaint, job.read(place, a.guideStop), strconv.Itoa(len(g.others)))
+					if len(g.others) > 0 {
+						ui.Box().Style(s.Height(1), s.Background(pal.divider), s.Margin(8, 10))
+						a.guideRow(pal, job, place, "Other changes", pal.textFaint, strconv.Itoa(len(g.others)))
+					}
+				})
+			})
+			ui.Row().Style(s.Height(40), s.NoShrink(true), s.Padding(0, 16, 4, 16), s.Gap(6), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.divider)).Children(func() {
+				ui.Text(live(func() string { return fmt.Sprintf("%d of %d read", job.readCount(a.guideStop), job.places()) })).
+					Style(s.FontSize(12), s.TextColor(pal.textMuted), s.Grow(1), s.FontFeatures("tnum"))
+				if g.Agent != "" {
+					ui.Text("by "+g.Agent).Style(s.FontSize(12), s.TextColor(pal.textFaint))
 				}
 			})
-		})
-		ui.Row(c).Height(40).Shrink(0).Padding(0, 16, 4, 16).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.divider).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d of %d read", job.readCount(a.guideStop), job.places())).FontSize(12).TextColor(pal.textMuted).Grow(1).FontFeatures("tnum")
-			if g.Agent != "" {
-				ui.Text(c, "by "+g.Agent).FontSize(12).TextColor(pal.textFaint)
-			}
 		})
 	})
 }
 
-func (a *App) guideRow(c *ui.Context, pal *palette, i int, title string, mark ui.Color, visited bool, count string) {
-	current := a.guideStop == i
-	row := ui.ButtonBase(c.Key("stop_"+strconv.Itoa(i))).Padding(6, 8, 6, 10).Gap(9).Radius(6).AlignItems(ui.Center).Justify(ui.Start).Label(title)
-	row.Border(1, ui.Transparent)
-	bg := ui.Transparent
-	switch {
-	case current:
-		bg = pal.rowSelected
-		chosen(row, pal)
-	case row.Hovered():
-		bg = pal.rowHover
-	}
-	row.Background(row.AnimateColor("bg", bg, quick))
-	row.OnClick(func() { a.showGuideStop(i) }).Children(func() {
-		if visited && !current {
-			ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.viewed).Shrink(0)
-		} else {
-			ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() { ui.Box(c).Size(7, 7).Radius(3.5).Background(mark) })
-		}
-		ui.Text(c, title).FontSize(13).TextColor(either(visited && !current, pal.textMuted, pal.text)).FontWeight(either(current, 600, 400)).
-			Grow(1).MinWidth(0)
+func (a *App) guideRow(pal *palette, job *guideJob, i int, title string, mark s.Color, count string) {
+	current := liveIf(func() bool { return a.guideStop == i })
+	other := liveIf(func() bool { return a.guideStop != i })
+	done := liveIf(func() bool { return a.guideStop != i && job.read(i, a.guideStop) })
+	ui.ButtonBase().Label(title).Style(s.Padding(6, 8, 6, 10), s.Gap(9), s.Radius(6), s.Align(s.Center), s.Justify(s.Start),
+		s.Background(color(func() s.Color { return either(current(), pal.rowSelected, s.Transparent) })),
+		s.When(other, s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(pal.rowHover))),
+		s.When(current, chosen(pal)), eased).
+		OnClick(func() { a.showGuideStop(i) }).Children(func() {
+		ui.Icon(iconCheck).Style(s.Width(12), s.Height(12), s.TextColor(pal.viewed), s.NoShrink(true)).Hidden(func() bool { return !done() })
+		ui.Box().Style(s.Width(12), s.Height(12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Hidden(done).Children(func() {
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(mark))
+		})
+		ui.Text(title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0),
+			s.TextColor(color(func() s.Color { return either(done(), pal.textMuted, pal.text) })),
+			s.FontWeight(live(func() s.Weight { return either[s.Weight](current(), 600, 400) })))
 		if count != "" {
-			ui.Text(c, count).FontSize(12).TextColor(pal.textFaint).FontFeatures("tnum").Shrink(0)
+			ui.Text(count).Style(s.FontSize(12), s.TextColor(pal.textFaint), s.FontFeatures("tnum"), s.NoShrink(true))
 		}
 	})
 }
 
 // ---- The main area ----
 
-func (a *App) guideView(c *ui.Context, pal *palette) {
-	job := a.guideJob()
-	if job == nil {
-		a.loadGuide(false)
-		job = a.guideJob()
-	}
-	switch {
-	case job == nil || job.guide == nil && !job.loading:
-		a.guideStart(c, pal, job)
-	case job.loading:
-		c.After(time.Second)
-		ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-			ui.Spinner(c).Label("Writing the guide")
-			if job.agent == "ghui" {
-				ui.Text(c, "Looking for a saved guide…").FontSize(14).FontWeight(600)
-				return
-			}
-			ui.Text(c, fmt.Sprintf("%s is reading %s…", job.agent, plural(job.hunks, "change"))).FontSize(14).FontWeight(600)
-			ui.Text(c, fmt.Sprintf("%ds · usually under a minute", int(time.Since(job.started).Seconds()))).FontSize(12.5).TextColor(pal.textMuted).FontFeatures("tnum")
-		})
-	default:
-		a.guideStopView(c, pal, job)
-	}
+func (a *App) guideView(pal *palette) {
+	ui.Watch(live(func() bool { return a.guideJob() == nil }), func(none, _ bool) {
+		if none {
+			act(func() { a.loadGuide(false) })
+		}
+	})
+	on(a.guideStateNow, func(shown guideState) {
+		job := shown.job
+		switch {
+		case job == nil || shown.guide == nil && !shown.loading:
+			a.guideStart(pal, job)
+		case shown.loading:
+			a.guideWriting(pal, job)
+		default:
+			a.guideStopView(pal, job)
+		}
+	})
 }
 
-func (a *App) guideStart(c *ui.Context, pal *palette, job *guideJob) {
-	ui.Column(c).Grow(1).Center().Children(func() {
-		ui.Column(c).MaxWidth(460).Gap(12).AlignItems(ui.Center).Padding(0, 24).Children(func() {
-			ui.Box(c).Size(44, 44).Radius(22).Center().Background(blue.Alpha(0.14)).Children(func() {
-				ui.Icon(c, iconGuide).Size(22, 22).TextColor(blue)
+func (a *App) guideWriting(pal *palette, job *guideJob) {
+	c := ui.Current()
+	var cancel func()
+	var tick func()
+	tick = func() { cancel = c.After(time.Second, tick) }
+	tick()
+	ui.OnCleanup(func() { cancel() })
+	ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+		ui.Spinner().Label("Writing the guide")
+		if job.agent == "ghui" {
+			ui.Text("Looking for a saved guide…").Style(s.FontSize(14), s.FontWeight(600))
+			return
+		}
+		ui.Text(fmt.Sprintf("%s is reading %s…", job.agent, plural(job.hunks, "change"))).Style(s.FontSize(14), s.FontWeight(600))
+		ui.Text(live(func() string {
+			return fmt.Sprintf("%ds · usually under a minute", int(time.Since(job.started).Seconds()))
+		})).
+			Style(s.FontSize(12.5), s.TextColor(pal.textMuted), s.FontFeatures("tnum"))
+	})
+}
+
+func (a *App) guideStart(pal *palette, job *guideJob) {
+	failed := job != nil && job.err != ""
+	ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Column().Style(s.MaxWidth(460), s.Gap(12), s.Align(s.Center), s.Padding(0, 24)).Children(func() {
+			ui.Box().Style(s.Width(44), s.Height(44), s.Radius(22), s.Align(s.Center), s.Justify(s.Center), s.Background(blue.Alpha(0.14))).Children(func() {
+				ui.Icon(iconGuide).Style(s.Width(22), s.Height(22), s.TextColor(blue))
 			})
-			ui.Text(c, "Guided review").FontSize(17).FontWeight(650)
-			ui.Text(c, "An agent reads the changes and walks you through them in order: the core change first, then what follows from it, with formatting and other mechanical edits set aside.").
-				FontSize(13.5).TextColor(pal.textMuted).TextAlign(ui.Center)
-			if job != nil && job.err != "" {
-				notice(c, job.err)
+			ui.Text("Guided review").Style(s.FontSize(17), s.FontWeight(650))
+			ui.Text("An agent reads the changes and walks you through them in order: the core change first, then what follows from it, with formatting and other mechanical edits set aside.").
+				Style(s.FontSize(13.5), s.TextColor(pal.textMuted), s.TextAlign(s.Center))
+			if failed {
+				notice(job.err)
 			}
-			button(c, either(job != nil && job.err != "", "Try again", "Write a guide"), primaryButton, !a.canWriteGuide()).
-				Tooltip("Ask " + a.guideAgentName() + " to write a guide of this pull request").OnClick(a.startGuide)
-			ui.Text(c, fmt.Sprintf("Or have your own agent write one: ghui guide %s#%d", a.repo, a.activeIssue)).
-				FontSize(12.5).TextColor(pal.textFaint).Font(codeFont).Selectable()
+			button(either(failed, "Try again", "Write a guide"), primaryButton, func() bool { return !a.canWriteGuide() }).
+				Tooltip(live(func() string { return "Ask " + a.guideAgentName() + " to write a guide of this pull request" })).OnClick(a.startGuide)
+			ui.Text(live(func() string {
+				return fmt.Sprintf("Or have your own agent write one: ghui guide %s#%d", a.repo, a.activeIssue)
+			})).
+				Style(s.FontSize(12.5), s.TextColor(pal.textFaint), s.Font(codeFont)).Selectable()
 		})
 	})
 }
 
-func (a *App) guideStopView(c *ui.Context, pal *palette, job *guideJob) {
-	g := job.guide
-	stops := g.stops()
-	if a.guideStop >= job.places() {
-		a.guideStop = 0
-	}
-	var refs []hunkRef
-	var title, summary, chapter, importance string
-	if a.guideStop < len(stops) {
-		s := stops[a.guideStop]
-		refs, title, summary, importance = s.Refs, s.Title, s.Summary, s.Importance
-		place := 0
-		for _, ch := range g.Chapters {
-			if a.guideStop < place+len(ch.Stops) {
-				chapter = ch.Title
-				break
-			}
-			place += len(ch.Stops)
-		}
-	} else {
-		refs, title = g.others, "Other changes"
-		summary = "What the guide left out: formatting, tests that follow the change, generated files and other mechanical edits."
-	}
-	rows := len(refs) + 2
-	ls := &a.guideList
-	keys := uniqueKeys(refs)
-	ls.Key = func(i int) any {
-		switch i {
-		case 0:
-			return "header"
-		case rows - 1:
-			return "nav"
-		}
-		return keys[i-1]
-	}
-	ui.List(c.Key("guide_"+strconv.Itoa(a.guideStop)), ls, rows, func(i int) {
-		ui.Column(c).MaxWidth(1100).Margin(0, ui.Auto).FillWidth().Children(func() {
-			switch {
-			case i == 0:
-				a.guideStopHeader(c, pal, chapter, title, summary, importance)
-			case i == rows-1:
-				a.guideNav(c, pal, job)
-			default:
-				if f := a.guideFile(refs[i-1]); f != nil {
-					a.guideHunk(c, pal, f, refs[i-1])
-				}
-			}
-		})
-	}).Grow(1).MinHeight(0).Padding(0, 14, 24).Gap(12)
+// guidePage is what one stop's list is made of: the stop, its guide, and
+// whether whitespace is hidden, which its files show.
+type guidePage struct {
+	guide *guide
+	stop  int
+	hide  bool
 }
 
-func (a *App) guideStopHeader(c *ui.Context, pal *palette, chapter, title, summary, importance string) {
-	n := a.guideJob().places()
-	ui.Column(c).Padding(18, 4, 4).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			label := fmt.Sprintf("%d of %d", a.guideStop+1, n)
+type guideItem struct {
+	kind int // guideHeaderItem, guideHunkItem or guideNavItem
+	ref  repeat[hunkRef]
+}
+
+const (
+	guideHeaderItem = iota
+	guideHunkItem
+	guideNavItem
+)
+
+func (a *App) guideStopView(pal *palette, job *guideJob) {
+	ui.Watch(live(func() bool { return a.guideStop >= job.places() }), func(past, _ bool) {
+		if past {
+			act(func() { a.guideStop = 0 })
+		}
+	})
+	page := func() guidePage {
+		return guidePage{job.guide, min(a.guideStop, max(job.places()-1, 0)), a.ws.whitespace == 1}
+	}
+	on(page, func(p guidePage) {
+		g := p.guide
+		stops := g.stops()
+		var refs []hunkRef
+		var title, summary, chapter, importance string
+		if p.stop < len(stops) {
+			st := stops[p.stop]
+			refs, title, summary, importance = st.Refs, st.Title, st.Summary, st.Importance
+			place := 0
+			for _, ch := range g.Chapters {
+				if p.stop < place+len(ch.Stops) {
+					chapter = ch.Title
+					break
+				}
+				place += len(ch.Stops)
+			}
+		} else {
+			refs, title = g.others, "Other changes"
+			summary = "What the guide left out: formatting, tests that follow the change, generated files and other mechanical edits."
+		}
+		items := []guideItem{{kind: guideHeaderItem}}
+		for _, k := range uniqueKeys(refs) {
+			items = append(items, guideItem{kind: guideHunkItem, ref: k})
+		}
+		items = append(items, guideItem{kind: guideNavItem})
+		list := ui.List(items, func(it guideItem) guideItem { return it }, func(it guideItem, _ ui.ListRow) {
+			ui.Column().Style(s.MaxWidth(1100), s.Margin(0, s.AutoMargin), s.Width(s.Fill)).Children(func() {
+				switch it.kind {
+				case guideHeaderItem:
+					a.guideStopHeader(pal, job, p.stop, chapter, title, summary, importance)
+				case guideNavItem:
+					a.guideNav(pal, job, p.stop)
+				default:
+					if f := a.guideFile(it.ref.value); f != nil {
+						a.guideHunk(pal, f, it.ref.value)
+					}
+				}
+			})
+		}).Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 14, 24), s.Gap(12))
+		keepPlace(list, a.guideList)
+	})
+}
+
+func (a *App) guideStopHeader(pal *palette, job *guideJob, stop int, chapter, title, summary, importance string) {
+	ui.Column().Style(s.Padding(18, 4, 4), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			label := fmt.Sprintf("%d of %d", stop+1, job.places())
 			if chapter != "" {
 				label = chapter + " · " + label
 			}
-			ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(pal.textMuted).FontFeatures("tnum")
+			ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(pal.textMuted), s.FontFeatures("tnum"))
 			switch importance {
 			case "critical":
-				pill(c, "Critical", pal.delText.Alpha(0.14), pal.delText)
+				pill("Critical", pal.delText.Alpha(0.14), pal.delText)
 			case "context":
-				pill(c, "Context", pal.chip, pal.textMuted)
+				pill("Context", pal.chip, pal.textMuted)
 			}
 		})
-		ui.Text(c, title).FontSize(20).FontWeight(650)
-		markdown.View(c.Key("summary"), summary, a.markdownOptions())
+		ui.Text(title).Style(s.FontSize(20), s.FontWeight(650))
+		markdown.View(summary, a.markdownOptions())
 	})
 }
 
-func (a *App) guideHunk(c *ui.Context, pal *palette, f *diffFile, ref hunkRef) {
-	ui.Column(c.Key(f.view)).FillWidth().AlignItems(ui.Stretch).Children(func() {
-		ui.Row(c).Height(diffHeaderHeight).Padding(0, 8, 0, 14).Gap(8).AlignItems(ui.Center).Background(pal.fileHeader).
-			Border(1, pal.divider).Radius(cardRadius, cardRadius, 0, 0).Children(func() {
+func (a *App) guideHunk(pal *palette, f *diffFile, ref hunkRef) {
+	ui.Column().Style(s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+		ui.Row().Style(s.Height(diffHeaderHeight), s.Padding(0, 8, 0, 14), s.Gap(8), s.Align(s.Center), s.Background(pal.fileHeader),
+			s.BorderWidth(1), s.BorderColor(pal.divider), s.Radius(cardRadius, cardRadius, 0, 0)).Children(func() {
 			dir, name := path.Split(f.name)
-			ui.RichText(c, ui.Span{Text: dir, Color: pal.textMuted}, ui.Span{Text: name, Color: pal.text, Weight: 650}).
-				Font(codeFont).FontSize(12.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			ui.Spacer(c)
+			ui.RichText(func() {
+				ui.Text(dir).Style(s.TextColor(pal.textMuted))
+				ui.Text(name).Style(s.TextColor(pal.text), s.FontWeight(650))
+			}).Style(s.Font(codeFont), s.FontSize(12.5), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+			ui.Spacer()
 			if f.added+f.gone > 0 {
-				ui.Row(c).Padding(4, 9).Radius(14).Background(pal.chip).Shrink(0).Children(func() { lineCounts(c, f.added, f.gone, 12) })
+				ui.Row().Style(s.Padding(4, 9), s.Radius(14), s.Background(pal.chip), s.NoShrink(true)).Children(func() { lineCounts(f.added, f.gone, 12) })
 			}
-			i := a.fileIndex(ref.File)
-			iconButton(c, iconFile, "Show in Files").Disabled(i < 0).OnClick(func() {
+			iconButton(iconFile, "Show in Files").Disabled(live(func() bool { return a.fileIndex(ref.File) < 0 })).OnClick(func() {
 				a.guideShown = false
-				a.revealFile(i)
+				a.revealFile(a.fileIndex(ref.File))
 			})
 		})
-		a.fileDiff(c, pal, f)
+		a.fileDiff(pal, f)
 	})
 }
 
@@ -424,19 +475,19 @@ func (a *App) fileIndex(name string) int {
 	return -1
 }
 
-func (a *App) guideNav(c *ui.Context, pal *palette, job *guideJob) {
+func (a *App) guideNav(pal *palette, job *guideJob, stop int) {
 	n := job.places()
-	ui.Row(c).Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		button(c, "← Previous", neutralButton, a.guideStop == 0).Tooltip("Previous stop (K)").OnClick(func() { a.guideStep(-1) })
-		ui.Spacer(c)
-		iconButton(c, iconRefresh, "Write the guide again").OnClick(func() {
+	ui.Row().Style(s.Padding(8, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
+		button("← Previous", neutralButton, func() bool { return stop == 0 }).Tooltip("Previous stop (K)").OnClick(func() { a.guideStep(-1) })
+		ui.Spacer()
+		iconButton(iconRefresh, "Write the guide again").OnClick(func() {
 			delete(a.ws.guides, a.guideKey())
 			a.startGuide()
 		})
-		if a.guideStop < n-1 {
-			button(c, "Next stop →", primaryButton, false).Tooltip("Next stop (J)").OnClick(func() { a.guideStep(1) })
+		if stop < n-1 {
+			button("Next stop →", primaryButton, nil).Tooltip("Next stop (J)").OnClick(func() { a.guideStep(1) })
 		} else {
-			ui.Text(c, "That's every stop.").FontSize(13).TextColor(pal.textMuted)
+			ui.Text("That's every stop.").Style(s.FontSize(13), s.TextColor(pal.textMuted))
 		}
 	})
 }

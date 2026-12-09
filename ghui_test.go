@@ -461,7 +461,7 @@ func TestListView(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.issues = page.Issues
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := newTester(a.view, 1400, 800)
 	for _, text := range []string{"Add arm64", "Fix docs", "Conflicts", "bug", "review passed", "+10", "Open", "2", "Closed", "9", "vlang/", "Count CI runs"} {
 		if !tt.HasText(text) {
 			t.Errorf("no %q in %q", text, tt.Texts())
@@ -486,7 +486,7 @@ func TestOpenPRDialog(t *testing.T) {
 	f.install(t)
 	a, _ := testApp(t, KindIssues)
 	a.loadedState = "OPEN"
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := newTester(a.view, 1200, 800)
 	a.showOpenPR()
 	tt.Frame()
 	if !tt.HasText("Open pull request") {
@@ -500,6 +500,7 @@ func TestOpenPRDialog(t *testing.T) {
 		t.Errorf("no error in %q", tt.Texts())
 	}
 	a.openPRText = "#42"
+	tt.Frame()
 	if err := tt.Click("Open PR"); err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +583,7 @@ func TestDiffView(t *testing.T) {
 	files, _ := editor.ParsePatch(samplePatch)
 	a.setDiffFiles(files)
 	a.diffVisible, a.diffLoaded, a.diffFor = true, true, a.activeIssue
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := newTester(a.view, 1400, 800)
 	for _, text := range []string{"os.v", "vlib/os", "go.sum", "Generated", "new.md", "0 of 3 viewed", "3 files", "+4", "wants to merge"} {
 		if !tt.HasText(text) {
 			t.Errorf("no %q in %q", text, tt.Texts())
@@ -607,7 +608,7 @@ func TestSidebarSwitchesKind(t *testing.T) {
 	f.install(t)
 	a, _ := testApp(t, KindIssues)
 	a.loadedState = "OPEN"
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := newTester(a.view, 1200, 800)
 	if err := tt.Click("Pull requests"); err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +630,7 @@ func TestSidebarKeysAndTree(t *testing.T) {
 	f.install(t)
 	a, _ := testApp(t, KindIssues)
 	a.loadedState = "OPEN"
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := newTester(a.view, 1200, 800)
 	if err := tt.Click("Issues"); err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +690,7 @@ func TestFilesTab(t *testing.T) {
 	a.activeIssue = 7
 	a.detail = IssueDetail{Issue: Issue{Kind: KindPRs, Number: 7, Title: "Add arm64", State: "OPEN", ChangedFiles: 3}}
 	a.detailLoaded = true
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := newTester(a.view, 1400, 800)
 	if err := tt.Click("Files changed"); err != nil {
 		t.Fatal(err)
 	}
@@ -713,7 +714,7 @@ func TestFilesTabByArrowKeys(t *testing.T) {
 	a.activeIssue = 7
 	a.detail = IssueDetail{Issue: Issue{Kind: KindPRs, Number: 7, Title: "Add arm64", State: "OPEN", ChangedFiles: 3}}
 	a.detailLoaded = true
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := newTester(a.view, 1400, 800)
 	if err := tt.Click("Conversation"); err != nil {
 		t.Fatal(err)
 	}
@@ -761,7 +762,7 @@ func TestCommandPalette(t *testing.T) {
 	a, _ := testApp(t, KindPRs)
 	page, _ := decodePage(pagePRs)
 	a.issues, a.loadedState = page.Issues, "OPEN"
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := newTester(a.view, 1400, 800)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
@@ -825,11 +826,14 @@ func TestCopyLinks(t *testing.T) {
 		Body: "See [the docs](https://example.com/docs) please."},
 		Comments: []Comment{{ID: "c1", Body: "line one\nline two", Author: "ada", URL: "https://github.com/vlang/v/pull/7#issuecomment-1"}}}
 	a.detailLoaded, a.detailCommentsLoaded = true, true
-	tt := ui.NewTester(a.view, 1400, 900)
+	tt := newTester(a.view, 1400, 900)
 	tt.Frame()
-	if err := tt.RightClick("the docs"); err != nil {
-		t.Fatal(err)
+	line, ok := tt.Find("See the docs please.")
+	if !ok {
+		t.Fatalf("no description in %q", tt.Texts())
 	}
+	tt.RightClickAt(ui.Point{X: line.X + textWidth("See th", discussionFontSize), Y: line.Y + line.H/2})
+	tt.Frame()
 	if got := tt.Menu(); !slices.Contains(got, "Copy Link") {
 		t.Fatalf("link menu = %q", got)
 	}
@@ -858,7 +862,7 @@ func TestSwitchRepository(t *testing.T) {
 	f.install(t)
 	a, q := testApp(t, KindPRs)
 	a.ws.recentRepos = []Repository{{"vlang", "ui"}, {"vlang", "v"}}
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := newTester(a.view, 1400, 800)
 	tt.Frame()
 	if err := tt.Click("Switch repository"); err != nil {
 		t.Fatal(err)
@@ -923,7 +927,7 @@ func TestWorkspaceTabs(t *testing.T) {
 	w, q := testWorkspace(t)
 	v := w.show(Repository{"vlang", "v"}, KindPRs)
 	v.searchInput = "kept"
-	tt := ui.NewTester(w.view, 1400, 800)
+	tt := newTester(w.view, 1400, 800)
 	tt.Frame()
 	if tt.HasText("Close tab") {
 		t.Errorf("one tab should not offer to close: %q", tt.Texts())
@@ -1020,7 +1024,7 @@ func TestTabStripIsATabList(t *testing.T) {
 	mygo := w.show(Repository{"egoist", "mygo"}, KindPRs)
 	cli := w.show(Repository{"cli", "cli"}, KindIssues)
 	w.activate(w.find(v.repo))
-	tt := ui.NewTester(w.view, 1400, 800)
+	tt := newTester(w.view, 1400, 800)
 	tt.Frame()
 
 	if _, ok := tt.AccessByRole(ui.RoleTabList, "Repositories"); !ok {
@@ -1093,9 +1097,13 @@ func TestTabStripIsATabList(t *testing.T) {
 	if w.current() != mygo {
 		t.Errorf("a click should leave the arrows to the list, not the tabs: %v", w.current().repo)
 	}
-	if err := tt.Click("Close tab"); err != nil {
-		t.Fatal(err)
+	tab, ok := tt.Find("egoist/mygo")
+	if !ok {
+		t.Fatal("no tab for egoist/mygo")
 	}
+	// The close button shows at the end of the tab under the pointer.
+	tt.MoveTo(tab.Center())
+	tt.ClickAt(ui.Point{X: tab.X + tab.W - tabFlare - 14, Y: tab.Y + tab.H/2})
 	if len(w.tabs) != 2 || w.find(mygo.repo) >= 0 {
 		t.Errorf("the close button should close its tab, not choose it: %v", w.tabs)
 	}
@@ -1277,7 +1285,7 @@ func TestSearchFieldClearsWithEscapeAndButton(t *testing.T) {
 	a, _ := testApp(t, KindIssues)
 	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Bug"}, {Kind: KindIssues, Number: 6, State: "OPEN", Title: "Other"}}
 	a.openCount, a.loadedState = 2, "OPEN"
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	a.searchHandle.Focus()
 	tt.Frame()
@@ -1320,7 +1328,7 @@ func TestSearchFieldFocusKeepsLayout(t *testing.T) {
 	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Other"}}
 	a.openCount, a.loadedState = 1, "OPEN"
 	a.searchInput = "query"
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	before, ok := tt.Find("Clear filters")
 	if !ok {
@@ -1492,12 +1500,12 @@ func TestGuideStopsCountAsReadOnceShown(t *testing.T) {
 	if n := job.readCount(a.guideStop); n != 1 {
 		t.Errorf("read before moving = %d, want the stop shown", n)
 	}
-	a.guideList.Key = func(int) any { return 0 }
+	before := a.guideList
 	a.guideStep(1)
 	if n := job.readCount(a.guideStop); n != 2 || !job.read(0, a.guideStop) || !job.read(1, a.guideStop) || job.read(2, a.guideStop) {
 		t.Errorf("read after one step = %d, visited %v", n, job.visited)
 	}
-	if a.guideList.Key != nil {
+	if a.guideList == before {
 		t.Error("the next stop kept the last one's list state")
 	}
 }

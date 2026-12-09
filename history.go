@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -143,10 +144,6 @@ type swipe struct {
 	// does not scroll up or down as the fingers drift.
 	sideways, vertical bool
 	phases             bool
-	// released is when the fingers left a swipe that went nowhere, and
-	// springFrom how far it had come, as the page springs back.
-	released   time.Time
-	springFrom float32
 }
 
 const (
@@ -161,17 +158,31 @@ const (
 	swipeShift = 48
 )
 
-func (a *App) swipeInput(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll || !ev.Precise || ev.Mods != 0 {
+func (a *App) swipeInput(ev ui.ScrollEvent) bool {
+	if !ev.Precise || ev.Mods != 0 {
+		unchanged()
 		return false
 	}
+	was := a.swipeShown()
+	took := a.swipeAt(ev, time.Now())
+	if !took && was == 0 && a.swipeShown() == 0 {
+		unchanged()
+	}
+	if a.swipeShown() != 0 && !a.swiping.phases {
+		// Without phases, the swipe ends as the fingers pause.
+		ui.Current().After(swipeGap+time.Millisecond, func() {})
+	}
+	return took
+}
+
+func (a *App) swipeAt(ev ui.ScrollEvent, now time.Time) bool {
 	s := &a.swiping
 	s.phases = s.phases || ev.Began || ev.Ended
-	if ev.Began || !s.phases && ev.Time.Sub(s.last) > swipeGap {
-		*s = swipe{phases: s.phases, released: s.released, springFrom: s.springFrom}
+	if ev.Began || !s.phases && now.Sub(s.last) > swipeGap {
+		*s = swipe{phases: s.phases}
 	}
-	dt := ev.Time.Sub(s.last)
-	s.last = ev.Time
+	dt := now.Sub(s.last)
+	s.last = now
 	// What follows the fingers' leaving glides on, and starts nothing.
 	if ev.Momentum || s.done {
 		return s.sideways
@@ -187,7 +198,7 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 		s.speed = 0.5*s.speed + 0.5*ev.DX/ms
 	}
 	if !s.sideways && !s.vertical && abs32(s.dx)+abs32(s.dy) > 8 {
-		s.sideways = abs32(s.dx) > 2*abs32(s.dy) && !a.typingNow
+		s.sideways = abs32(s.dx) > 2*abs32(s.dy) && !a.typing()
 		s.vertical = !s.sideways
 	}
 	if !s.sideways {
@@ -195,7 +206,6 @@ func (a *App) swipeInput(ev ui.InputEvent) bool {
 	}
 	if s.phases || abs32(s.dx) < swipeDistance {
 		// The page and the arrow follow the fingers.
-		a.services.Invalidate()
 		return true
 	}
 	s.done = true
@@ -217,8 +227,6 @@ func (a *App) swipeEnd() {
 		a.swipeGo(s.dx < 0)
 		return
 	}
-	s.released, s.springFrom = s.last, p
-	a.services.Invalidate()
 }
 
 // swipeGo goes back as fingers sweeping right move the view left, as
@@ -257,46 +265,35 @@ func (a *App) swipeProgress(now time.Time) float32 {
 	return p
 }
 
-// swipeShown is the swipe's progress as the page shows it: under way, or
-// springing back from where the fingers left it short.
-func (a *App) swipeShown(c *ui.Context) float32 {
-	if p := a.swipeProgress(c.Now()); p != 0 {
-		return p
-	}
-	s := &a.swiping
-	if s.springFrom == 0 {
-		return 0
-	}
-	t := float32(c.Now().Sub(s.released)) / float32(swipeSpring)
-	if t >= 1 {
-		s.springFrom = 0
-		return 0
-	}
-	c.After(time.Second / 120)
-	return s.springFrom * (1 - t) * (1 - t)
-}
+// swipeShown is the swipe's progress as the page shows it, which springs
+// back as it animates to none.
+func (a *App) swipeShown() float32 { return a.swipeProgress(time.Now()) }
 
 // swipeArrow is the arrow at the card's edge that follows a swipe, as
 // Safari's does, and goes as the swipe ends.
-func (a *App) swipeArrow(c *ui.Context, pal *palette, p float32) {
-	if p == 0 {
-		return
-	}
-	if !a.swiping.phases {
-		c.After(swipeGap)
-	}
-	back := p < 0
-	size := 22 + 14*abs32(p)
-	arrow := ui.Box(c.Key("swipe_arrow")).Absolute().Size(size, size).Radius(size / 2).Center().
-		Background(either(abs32(p) >= 1, c.Theme().Accent, pal.text.Alpha(0.16))).Opacity(0.35 + 0.65*abs32(p))
-	if back {
-		arrow.Left(12 + 24*abs32(p))
-	} else {
-		arrow.Right(12 + 24*abs32(p))
-	}
-	arrow.TopPercent(50).Children(func() {
-		ui.Icon(c, either(back, iconBack, iconForward)).Size(size*0.5, size*0.5).TextColor(either(abs32(p) >= 1, ui.Hex("#ffffff"), pal.text))
+func (a *App) swipeArrow(pal *palette, swiped *ui.Animated) {
+	p := func() float32 { return swiped.Get() }
+	size := func() float32 { return 22 + 14*abs32(p()) }
+	full := func() bool { return abs32(p()) >= 1 }
+	ui.Box().Style(style.Position(style.Absolute), style.Top(style.Percent(50)), style.Align(style.Center), style.Justify(style.Center),
+		style.Width(size), style.Height(size), style.Radius(func() float32 { return size() / 2 }),
+		style.Background(func() style.Color { return either(full(), style.Palette.Accent, pal.text.Alpha(0.16)) }),
+		style.Invisible(func() bool { return abs32(p()) < 0.01 }),
+		style.Opacity(func() float32 { return 0.35 + 0.65*abs32(p()) }),
+		style.Dynamic(func() style.Attr {
+			edge := style.Length(12 + 24*abs32(p()))
+			if p() < 0 {
+				return style.Left(edge)
+			}
+			return style.Right(edge)
+		})).Children(func() {
+		ui.Show(func() bool { return p() < 0 }, func() { swipeIcon(pal, iconBack, size, full) }, func() { swipeIcon(pal, iconForward, size, full) })
 	})
+}
+
+func swipeIcon(pal *palette, svg *ui.SVG, size func() float32, full func() bool) {
+	half := func() float32 { return size() * 0.5 }
+	ui.Icon(svg).Style(style.Width(half), style.Height(half), style.TextColor(func() style.Color { return either(full(), style.Hex("#ffffff"), pal.text) }))
 }
 
 func abs32(v float32) float32 { return max(v, -v) }

@@ -24,7 +24,7 @@ func TestWelcomeOpensTheTypedRepository(t *testing.T) {
 	(&fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}).install(t)
 	w, _ := testWorkspace(t)
 	w.accountRepos = []Repository{{"egoist", "mygo"}, {"vlang", "v"}}
-	tt := ui.NewTester(w.view, 1200, 800)
+	tt := newTester(w.view, 1200, 800)
 	tt.Frame()
 	if !tt.HasText("Open a repository") || !tt.HasText("mygo") {
 		t.Fatal("the picker does not show the account's repositories")
@@ -57,7 +57,7 @@ func TestWelcomeScreenshots(t *testing.T) {
 	w.recentRepos = []Repository{{"vlang", "v"}}
 	w.favorites = []Repository{{"egoist", "mygo"}}
 	w.accountRepos = []Repository{{"cli", "cli"}, {"golang", "go"}, {"vlang", "ui"}}
-	tt := ui.NewTester(w.view, 1440, 860)
+	tt := newTester(w.view, 1440, 860)
 	tt.Frame()
 	savePNG(t, tt, "welcome.png")
 	tt.SetDark(true)

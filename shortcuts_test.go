@@ -61,7 +61,7 @@ func TestListKeyboardNavigation(t *testing.T) {
 	a, _ := testApp(t, KindIssues)
 	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Bug"}, {Kind: KindIssues, Number: 6, State: "OPEN", Title: "Other"}}
 	a.loadedState = "OPEN"
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	tt.Key(0, ui.KeyJ)
 	tt.Frame()
@@ -104,12 +104,12 @@ func TestListRowsChooseByIssue(t *testing.T) {
 	a.issues = []Issue{{Kind: KindIssues, Number: 5, State: "OPEN", Title: "Bug"}, {Kind: KindIssues, Number: 6, State: "OPEN", Title: "Other"},
 		{Kind: KindIssues, Number: 7, State: "OPEN", Title: "Third"}}
 	a.loadedState = "OPEN"
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	if a.keyRowIndex() != -1 {
 		t.Fatalf("no row should be chosen before a key or a click: %d", a.keyRowIndex())
 	}
-	if err := tt.ClickWith(0, "Select #6"); err != nil {
+	if err := tt.Click("Select #6"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -120,7 +120,7 @@ func TestListRowsChooseByIssue(t *testing.T) {
 	if !ok {
 		t.Fatal("no row for #6")
 	}
-	tt.ClickAt(r.X+r.W-8, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W - 8, Y: r.Y + r.H/2})
 	tt.Frame()
 	if a.activeIssue != 6 || a.keyRow() != 6 {
 		t.Fatalf("a click should open #6 and put the keys on it: open %d row %d", a.activeIssue, a.keyRow())
@@ -166,7 +166,7 @@ func TestConversationAndFilesKeys(t *testing.T) {
 	a.activeIssue, a.detailLoaded = 7, true
 	a.detail.Issue = Issue{Kind: KindPRs, Number: 7, State: "OPEN"}
 	a.diffFor, a.diffLoaded = 7, true
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
 	tt.Frame()
@@ -209,7 +209,7 @@ func TestHistoryAndSwipe(t *testing.T) {
 	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": ""}}
 	f.install(t)
 	a, _ := testApp(t, KindPRs)
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	a.openReference(7, KindPRs)
 	tt.Frame()
@@ -223,7 +223,7 @@ func TestHistoryAndSwipe(t *testing.T) {
 		at = at.Add(time.Second)
 		for k := 0; k < 8; k++ {
 			at = at.Add(16 * time.Millisecond)
-			a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: dx, Precise: true, Time: at})
+			a.swipeAt(ui.ScrollEvent{DX: dx, Precise: true}, at)
 		}
 		tt.Frame()
 	}
@@ -235,7 +235,7 @@ func TestHistoryAndSwipe(t *testing.T) {
 	if a.activeIssue != 9 {
 		t.Errorf("a swipe left should go forward to #9: open %d", a.activeIssue)
 	}
-	a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: -30, DY: 200, Precise: true, Time: at.Add(time.Second)})
+	a.swipeAt(ui.ScrollEvent{DX: -30, DY: 200, Precise: true}, at.Add(time.Second))
 	if a.activeIssue != 9 {
 		t.Error("scrolling down should not go back")
 	}
@@ -252,7 +252,7 @@ func TestSwipeGoesAsFingersLeave(t *testing.T) {
 	f := &fakeGH{responses: map[string]string{"graphql": `{"data":{}}`, "pr diff": ""}}
 	f.install(t)
 	a, _ := testApp(t, KindPRs)
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	a.openReference(7, KindPRs)
 	tt.Frame()
@@ -261,15 +261,15 @@ func TestSwipeGoesAsFingersLeave(t *testing.T) {
 	at := a.swiping.last
 	sweep := func(dx float32, moves int, every time.Duration) {
 		at = at.Add(time.Second)
-		a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, Precise: true, Began: true, Time: at})
+		a.swipeAt(ui.ScrollEvent{Precise: true, Began: true}, at)
 		for k := 0; k < moves; k++ {
 			at = at.Add(every)
-			a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: dx, Precise: true, Time: at})
+			a.swipeAt(ui.ScrollEvent{DX: dx, Precise: true}, at)
 		}
 	}
 	lift := func() {
 		at = at.Add(16 * time.Millisecond)
-		a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, Precise: true, Ended: true, Time: at})
+		a.swipeAt(ui.ScrollEvent{Precise: true, Ended: true}, at)
 	}
 	sweep(-30, 8, 16*time.Millisecond)
 	tt.Frame()
@@ -283,8 +283,8 @@ func TestSwipeGoesAsFingersLeave(t *testing.T) {
 	}
 	sweep(10, 3, 40*time.Millisecond)
 	lift()
-	if a.activeIssue != 7 || a.swiping.springFrom <= 0 {
-		t.Errorf("a short slow swipe should spring back: open %d, spring %v", a.activeIssue, a.swiping.springFrom)
+	if a.activeIssue != 7 || a.swipeProgress(at) != 0 {
+		t.Errorf("a short slow swipe should spring back: open %d, progress %v", a.activeIssue, a.swipeProgress(at))
 	}
 	tt.Frame()
 	sweep(12, 3, 8*time.Millisecond)
@@ -293,7 +293,7 @@ func TestSwipeGoesAsFingersLeave(t *testing.T) {
 	if a.activeIssue != 9 {
 		t.Errorf("a flick should go forward to #9: open %d", a.activeIssue)
 	}
-	a.swipeInput(ui.InputEvent{Kind: ui.InputScroll, DX: 40, Precise: true, Momentum: true, Time: at.Add(16 * time.Millisecond)})
+	a.swipeAt(ui.ScrollEvent{DX: 40, Precise: true, Momentum: true}, at.Add(16*time.Millisecond))
 	if a.activeIssue != 9 || a.swipeProgress(at) != 0 {
 		t.Error("momentum after a swipe should start nothing")
 	}
@@ -304,7 +304,7 @@ func TestRecordShortcutInSettings(t *testing.T) {
 	f.install(t)
 	w, q := testWorkspace(t)
 	a := w.show(Repository{"vlang", "v"}, KindPRs)
-	tt := ui.NewTester(w.view, 1400, 860)
+	tt := newTester(w.view, 1400, 860)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeySlash)
 	tt.Frame()
@@ -364,7 +364,7 @@ func TestPreferencesFollowEveryTab(t *testing.T) {
 	f.install(t)
 	w, _ := testWorkspace(t)
 	w.show(Repository{"vlang", "v"}, KindPRs)
-	tt := ui.NewTester(w.view, 1200, 700)
+	tt := newTester(w.view, 1200, 700)
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyD)
 	tt.Frame()
@@ -384,7 +384,7 @@ func TestBackToFilesShowsThemAtOnce(t *testing.T) {
 		"pr diff": "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-x\n+y\n"}}
 	f.install(t)
 	a, q := testApp(t, KindPRs)
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	a.openReference(7, KindPRs)
 	tt.Frame()

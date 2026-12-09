@@ -3,6 +3,8 @@
 package darwin
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -99,6 +101,11 @@ type window struct {
 	// was miniaturized, which it then no longer shows as (IsVisible),
 	// until it shows or deminiaturizes again.
 	hidMiniaturized bool
+	// hideAfterFullScreen tells that Hide waits for the window to leave
+	// full screen to order it out, which in full screen would leave its
+	// Space empty; enteringFullScreen that it is on its way in, when
+	// AppKit ignores toggleFullScreen:.
+	hideAfterFullScreen, enteringFullScreen bool
 	// onTop is what AlwaysOnTop asked for, which the window's level
 	// follows, or its parent's when higher (applyLevel). attached tells
 	// that a child window is an AppKit child window of its parent, which
@@ -227,7 +234,7 @@ func (w *window) create() {
 		content.Origin = NSPoint{}
 	}
 	cls := "MyGoWindow"
-	if o.Panel {
+	if o.Panel || !o.Focusable {
 		// The nonactivating style must be there from the start: the window
 		// server only learns that the window never activates its app from
 		// the style it is created with.
@@ -285,10 +292,19 @@ func (w *window) create() {
 		// NSPanel becomes key only when a view needs it (the default). A
 		// hidden page has no first responder yet: Show would order the
 		// panel front without the keyboard while another app is active.
-		send(w.win, "setBecomesKeyOnlyIfNeeded:", 0)
-	} else if w.modalToFlyout() {
-		// Where its flyout is, over another app in full screen too.
-		behavior = collectionFullScreenAuxiliary | collectionTransient
+		if o.Focusable {
+			send(w.win, "setBecomesKeyOnlyIfNeeded:", 0)
+		}
+	} else {
+		if !o.Focusable {
+			// NSPanel hides when the app deactivates by default; keep a
+			// non-focusable window visible alongside other apps.
+			send(w.win, "setHidesOnDeactivate:", 0)
+		}
+		if w.modalToFlyout() {
+			// Where its flyout is, over another app in full screen too.
+			behavior = collectionFullScreenAuxiliary | collectionTransient
+		}
 	}
 	send(w.win, "setCollectionBehavior:", uintptr(behavior))
 	// A child window takes its parent's level when that is higher.
@@ -1085,12 +1101,20 @@ func (w *window) IsAlwaysOnTop() bool {
 }
 
 func (w *window) Show() {
+	if inputRegionShown != nil {
+		defer inputRegionShown(w)
+	}
+	w.hideAfterFullScreen = false // it stays, out of full screen
 	if w.popover != 0 {
 		w.showPopover()
 		return
 	}
 	if w.opts.Flyout != nil {
 		w.showFlyout(w.flyout.Focusable)
+		return
+	}
+	if !w.opts.Focusable {
+		w.ShowInactive()
 		return
 	}
 	if w.modalToFlyout() {
@@ -1375,6 +1399,9 @@ func (w *window) dismissFlyout() {
 }
 
 func (w *window) ShowInactive() {
+	if inputRegionShown != nil {
+		defer inputRegionShown(w)
+	}
 	if w.popover != 0 {
 		w.showPopover()
 		return
@@ -1391,6 +1418,9 @@ func (w *window) ShowInactive() {
 }
 
 func (w *window) Hide() {
+	if inputRegionShown != nil {
+		defer inputRegionShown(w)
+	}
 	if w.popover != 0 {
 		w.hidePopover()
 		return
@@ -1409,12 +1439,40 @@ func (w *window) Hide() {
 		send(w.win, "orderOut:", 0)
 		return
 	}
+	if w.IsFullScreen() {
+		// Ordered out in full screen, the window would leave its Space
+		// empty and on screen: it leaves full screen first, and orders out
+		// once out (windowDidExitFullScreen:), as hiding the app does.
+		if !w.hideAfterFullScreen && !w.enteringFullScreen {
+			send(w.win, "toggleFullScreen:", 0)
+		}
+		w.hideAfterFullScreen = true
+		return
+	}
+	w.orderOutHidden()
+}
+
+// orderOutHidden orders out a window that Hide hides.
+func (w *window) orderOutHidden() {
 	w.hiddenWithParent = false
 	w.hidMiniaturized = w.IsMinimized()
 	// Attached, AppKit would show it again with its parent.
 	w.detach()
 	send(w.win, "orderOut:", 0)
 	w.hideChildren()
+}
+
+// hideLeftFullScreen orders out a window that Hide asked to hide while it
+// was in full screen, once its way out ends.
+func (w *window) hideLeftFullScreen() {
+	if !w.hideAfterFullScreen || w.closed {
+		return
+	}
+	w.hideAfterFullScreen = false
+	w.orderOutHidden()
+	if inputRegionShown != nil {
+		inputRegionShown(w)
+	}
 }
 
 // IsVisible reports whether Show (or the options) showed the window and
@@ -1424,6 +1482,9 @@ func (w *window) Hide() {
 func (w *window) IsVisible() bool {
 	if w.popover != 0 {
 		return sendBool(w.popover, "isShown")
+	}
+	if w.hideAfterFullScreen {
+		return false
 	}
 	return sendBool(w.win, "isVisible") || !w.hidMiniaturized && w.IsMinimized()
 }
@@ -1455,6 +1516,9 @@ func (w *window) Focus() {
 		w.Show() // the key window only when it takes the keyboard
 		return
 	}
+	if !w.opts.Focusable {
+		return
+	}
 	w.hiddenWithParent, w.hidMiniaturized = false, false
 	send(w.win, "makeKeyAndOrderFront:", 0)
 	if w.opts.Panel {
@@ -1466,6 +1530,9 @@ func (w *window) Focus() {
 
 func (w *window) Blur() { send(w.win, "orderBack:", 0) }
 func (w *window) IsFocused() bool {
+	if !w.opts.Focusable {
+		return false
+	}
 	return sendBool(w.win, "isKeyWindow")
 }
 
@@ -1685,11 +1752,11 @@ func (w *window) SetActiveAppearance(v bool) {
 // effectState returns the NSVisualEffectState of the window's material: a
 // window's follows its active state, as AppKit's sidebars do, and fades to
 // an opaque gray while the window is not the one the user's input goes to.
-// Panels and flyouts float over whatever app is in front, never active as
-// AppKit tells it, and keep theirs active, as SetActiveAppearance keeps a
-// window's.
+// Panels, flyouts and non-focusable windows float over whatever app is in
+// front, never active as AppKit tells it, and keep theirs active, as
+// SetActiveAppearance keeps a window's.
 func (w *window) effectState() uintptr {
-	if w.keepActive || w.opts.Panel || w.opts.Flyout != nil {
+	if w.keepActive || w.opts.Panel || w.opts.Flyout != nil || !w.opts.Focusable {
 		return 1 // NSVisualEffectStateActive
 	}
 	return 0 // NSVisualEffectStateFollowsWindowActiveState
@@ -1994,10 +2061,20 @@ func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
 		cb("", errors.New("mygo: Eval requires macOS 11 or later"))
 		return
 	}
+	throwing := webKitConvertsWithJSC()
+	if throwing {
+		body = evalThrowing(body)
+	}
 	withPool(func() {
 		blk := newBlock(func(_ objc.Block, result id, err id) {
 			if err != 0 {
-				cb("", nsError(err))
+				err := nsError(err)
+				if throwing {
+					res, err := evalResult(err)
+					cb(res, err)
+					return
+				}
+				cb("", err)
 				return
 			}
 			cb(goString(result), nil)
@@ -2006,6 +2083,37 @@ func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
 		send(w.web, "callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:",
 			uintptr(nsString(body)), 0, 0, uintptr(send(class("WKContentWorld"), "pageWorld")), uintptr(blk))
 	})
+}
+
+// evalMark brackets the result of a function that CallAsyncFunction runs,
+// which the function throws rather than returns where WebKit turns a
+// returned value into an Objective-C object with JavaScriptCore on the
+// main thread, as it does script messages (webKitConvertsWithJSC): it
+// hands over the message of an exception as a string. It is the
+// process's own, out of reach of the page's scripts, which never see the
+// functions MyGo runs.
+var evalMark = func() string {
+	var b [12]byte
+	rand.Read(b[:])
+	return "mygo-eval-" + hex.EncodeToString(b[:]) + ";"
+}()
+
+// evalThrowing wraps the body of an async function to throw its result,
+// a string, between evalMark's.
+func evalThrowing(body string) string {
+	return "const r=await(async()=>{" + body + "\n})();throw " + strconv.Quote(evalMark) + "+r+" + strconv.Quote(evalMark)
+}
+
+// evalResult returns the result an evalThrowing function threw, which is
+// err, or err when the function failed.
+func evalResult(err error) (string, error) {
+	msg := err.Error()
+	i := strings.Index(msg, evalMark)
+	j := strings.LastIndex(msg, evalMark)
+	if i < 0 || j <= i {
+		return "", err
+	}
+	return msg[i+len(evalMark) : j], nil
 }
 
 func (w *window) SetZoom(f float64) { msgSetFloat(w.web, sel("setPageZoom:"), f) }
@@ -2572,7 +2680,10 @@ func registerWindowClasses() {
 	// activating the app, and is never the main window.
 	classDef("MyGoPanel", "NSPanel", nil, []objc.MethodDef{
 		method("orderWindow:relativeTo:", orderWindowRelativeTo("MyGoPanel")),
-		method("canBecomeKeyWindow", func(self id, _ objc.SEL) bool { return true }),
+		method("canBecomeKeyWindow", func(self id, _ objc.SEL) bool {
+			w := theBackend.byNSWindow[self]
+			return w == nil || w.opts.Focusable
+		}),
 		method("canBecomeMainWindow", func(self id, _ objc.SEL) bool { return false }),
 		// NSPanel closes on an Escape its content leaves (cancelOperation:),
 		// past windowShouldClose: MyGo closes it then, as the user closing
@@ -2700,7 +2811,13 @@ func registerWindowClasses() {
 				}
 			}),
 			method("windowDidChangeOcclusionState:", func(self id, _ objc.SEL, n id) {
-				if w := b().windowFor(self); w != nil && w.surface != nil {
+				w := b().windowFor(self)
+				if w != nil && inputRegionShown != nil {
+					// The window was ordered in or out, by Show and Hide,
+					// with its parent, (de)miniaturized or with the app.
+					inputRegionShown(w)
+				}
+				if w != nil && w.surface != nil {
 					if w.popover != 0 {
 						// Its popover's window, from the notification
 						// center (adoptPopoverWindow).
@@ -2741,17 +2858,31 @@ func registerWindowClasses() {
 			// Space, and are left where they are as it comes out of it.
 			method("windowWillEnterFullScreen:", func(self id, _ objc.SEL, n id) {
 				if w := b().windowFor(self); w != nil {
+					w.enteringFullScreen = true
 					w.childrenAttached = true
 					w.attachChildren()
 				}
 			}),
 			method("windowDidFailToEnterFullScreen:", func(self id, _ objc.SEL, win id) {
 				if w := b().windowFor(self); w != nil {
+					w.enteringFullScreen = false
 					w.leftFullScreen()
+					w.hideLeftFullScreen()
 				}
 			}),
 			method("windowDidEnterFullScreen:", func(self id, _ objc.SEL, n id) {
 				if w := b().windowFor(self); w != nil {
+					w.enteringFullScreen = false
+					if w.hideAfterFullScreen {
+						// Hidden on its way in: it goes out again, once
+						// AppKit has ended the transition, which ignores
+						// toggleFullScreen: until then.
+						w.b.post(func() {
+							if w.hideAfterFullScreen && !w.closed && w.IsFullScreen() {
+								send(w.win, "toggleFullScreen:", 0)
+							}
+						})
+					}
 					w.h.EnteredFullScreen()
 					if w.hiddenTitleBar() {
 						w.h.TitleBarChanged() // the traffic lights hid
@@ -2766,6 +2897,12 @@ func registerWindowClasses() {
 					if w.hiddenTitleBar() {
 						w.h.TitleBarChanged()
 					}
+					w.hideLeftFullScreen()
+				}
+			}),
+			method("windowDidFailToExitFullScreen:", func(self id, _ objc.SEL, win id) {
+				if w := b().windowFor(self); w != nil {
+					w.hideLeftFullScreen() // still in it, but hidden all the same
 				}
 			}),
 

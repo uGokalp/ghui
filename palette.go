@@ -1,13 +1,13 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,9 +29,8 @@ type paletteState struct {
 	query  string
 	index  int
 	reveal bool
-	scroll ui.ScrollState
-	// matches are kept while what they are made from stays the same, as the
-	// palette builds on every frame of its rows' animations.
+	// matches are kept while what they are made from stays the same, as every
+	// change of the state asks for them.
 	matchesKey paletteKey
 	matches    []paletteItem
 	baseKey    paletteKey
@@ -76,15 +75,10 @@ const (
 	groupAccount
 )
 
-type paletteRowKey struct {
-	group         paletteGroup
-	title, detail string
-}
-
 type paletteItem struct {
 	group  paletteGroup
 	icon   *ui.SVG
-	color  ui.Color
+	color  s.Color
 	title  string
 	detail string
 	keys   string
@@ -344,106 +338,129 @@ func (a *App) scorePalette() []paletteItem {
 var groupTitles = map[paletteGroup]string{groupCommand: "Commands", groupFile: "Files", groupItem: "",
 	groupFavorite: "Favorites", groupRecent: "Recent", groupAccount: "Your repositories"}
 
-func (a *App) paletteView(c *ui.Context, pal *palette) {
-	if !a.pal.open {
-		return
-	}
-	items := a.paletteMatches()
-	a.pal.index = min(max(a.pal.index, 0), max(len(items)-1, 0))
+// paletteIndex is the row chosen, within the matches.
+func (a *App) paletteIndex() int {
+	return min(max(a.pal.index, 0), max(len(a.paletteMatches())-1, 0))
+}
+
+func (a *App) paletteView(pal *palette) {
+	open := bindBool(func() bool { return a.pal.open }, func(v bool) { a.pal.open = v })
 	choose := func(run func()) {
 		a.pal.open = false
 		run()
 	}
-	ui.DialogBase(c.Key("palette"), &a.pal.open, func(backdrop, panel ui.Element) {
-		overlay := ui.RGBA(10, 10, 30, 0.22)
-		popover := ui.Hex("#ffffff")
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		overlay := s.RGBA(10, 10, 30, 0.22)
+		popover := s.Hex("#ffffff")
 		if pal.dark {
-			overlay, popover = ui.RGBA(0, 0, 0, 0.35), ui.Hex("#26262b")
+			overlay, popover = s.RGBA(0, 0, 0, 0.35), s.Hex("#26262b")
 		}
-		backdrop.Background(overlay).Justify(ui.Start).Padding(84, 0, 0, 0)
-		panel.Width(620).MaxHeight(480).Radius(14).Background(popover).Border(1, pal.divider).
-			Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12)).Shadow(0, 16, 40, 0, ui.RGBA(20, 20, 40, 0.22)).Clip().Label("Command palette")
-		ui.Row(c).Height(50).Shrink(0).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.divider).Children(func() {
-			ui.Icon(c, iconSearch).Size(16, 16).TextColor(pal.textMuted)
-			label, placeholder := "Search commands, pull requests and files", "Search commands, "+a.kind.Plural()+", files… or type a #number"
-			switch {
-			case a.pal.mode == paletteRepositories && a.pal.newTab:
-				label, placeholder = "Open repository in a new tab", "Type owner/repo or a GitHub URL for a new tab, or choose one"
-			case a.pal.mode == paletteRepositories:
-				label, placeholder = "Switch repository", "Type owner/repo or a GitHub URL, or choose one"
+		backdrop.Style(s.Background(overlay), s.Justify(s.Start), s.Padding(84, 0, 0, 0))
+		panel.Style(s.Width(620), s.MaxHeight(480), s.Radius(14), s.Background(popover), s.BorderWidth(1), s.BorderColor(pal.divider),
+			s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.12)}, s.BoxShadow{Y: 16, Blur: 40, Color: s.RGBA(20, 20, 40, 0.22)}),
+			s.Overflow(s.Clip)).Label("Command palette")
+		ui.Row().Style(s.Height(50), s.NoShrink(true), s.Padding(0, 16), s.Gap(10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.divider)).Children(func() {
+			ui.Icon(iconSearch).Style(s.Width(16), s.Height(16), s.TextColor(pal.textMuted))
+			type mode struct {
+				mode   paletteMode
+				newTab bool
 			}
-			in := ui.TextInputBase(c.Key(fmt.Sprintf("q%d", a.pal.mode)), &a.pal.query).Grow(1).FontSize(15).Label(label).
-				Placeholder(placeholder).AutoFocus()
-			in.OnChange(func() { a.pal.index, a.pal.reveal = 0, true })
-			down := func() { a.pal.index, a.pal.reveal = min(a.pal.index+1, len(items)-1), true }
-			up := func() { a.pal.index, a.pal.reveal = max(a.pal.index-1, 0), true }
-			in.OnShortcut(0, ui.KeyDown, down).OnShortcut(ui.Ctrl, ui.KeyN, down)
-			in.OnShortcut(0, ui.KeyUp, up).OnShortcut(ui.Ctrl, ui.KeyP, up)
-			in.OnSubmit(func() {
-				if len(items) > 0 {
-					choose(items[a.pal.index].run)
-				}
-			})
+			on(func() mode { return mode{a.pal.mode, a.pal.newTab} }, func(m mode) { a.paletteInput(choose) })
 		})
-		reveal := a.pal.reveal
-		a.pal.reveal = false
-		ui.Scroll(c.Key("results")).Grow(1).MinHeight(0).Padding(6).TrackScroll(&a.pal.scroll).Children(func() {
-			if len(items) == 0 {
-				ui.Text(c, "Nothing matches.").FontSize(13).TextColor(pal.textFaint).Padding(12)
-			}
-			if a.pal.mode == paletteRepositories && a.ws.accountRepos == nil {
-				defer func() {
-					message := "Loading your repositories…"
-					if a.ws.accountReposError != "" {
-						message = "Could not load your repositories: " + a.ws.accountReposError
-					}
-					ui.Text(c, message).FontSize(12).TextColor(pal.textFaint).Padding(10)
-				}()
-			}
-			names := make([]paletteRowKey, len(items))
-			for i, it := range items {
-				names[i] = paletteRowKey{it.group, it.title, it.detail}
-			}
-			keys := uniqueKeys(names)
-			last := groupTop
-			for i, it := range items {
-				if a.pal.query == "" && it.group != last && it.group != groupTop {
-					title := groupTitles[it.group]
-					if it.group == groupItem {
-						title = a.kind.Label()
-					}
-					ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(pal.textFaint).Padding(10, 10, 4, 10)
-				}
-				last = it.group
-				row := ui.Row(c.Key(keys[i])).Height(36).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer)
-				bg := ui.Transparent
-				switch {
-				case i == a.pal.index:
-					bg = c.Theme().Accent.Alpha(0.14)
-					if reveal {
-						row.ScrollIntoView()
-					}
-				case row.Hovered():
-					bg = pal.rowHover
-				}
-				row.Background(row.AnimateColor("bg", bg, quick))
-				run := it.run
-				row.OnClick(func() { choose(run) })
-				row.Children(func() {
-					color := it.color
-					if color == (ui.Color{}) {
-						color = pal.textMuted
-					}
-					ui.Icon(c, it.icon).Size(15, 15).TextColor(color).Shrink(0)
-					ui.Text(c, it.title).FontSize(13.5).TextColor(pal.text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(380)
-					ui.Text(c, it.detail).FontSize(12.5).TextColor(pal.textFaint).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					if it.keys != "" {
-						ui.Text(c, it.keys).FontSize(11).TextColor(pal.textMuted).Padding(1, 6).Radius(4).Background(pal.chip).SingleLine().Shrink(0)
-					}
-				})
-			}
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(6)).Children(func() {
+			on(func() paletteKey {
+				a.paletteMatches()
+				return a.pal.matchesKey
+			}, func(paletteKey) { a.paletteRows(pal, choose) })
 		})
 	})
+}
+
+func (a *App) paletteInput(choose func(func())) {
+	label, placeholder := "Search commands, pull requests and files", "Search commands, "+a.kind.Plural()+", files… or type a #number"
+	switch {
+	case a.pal.mode == paletteRepositories && a.pal.newTab:
+		label, placeholder = "Open repository in a new tab", "Type owner/repo or a GitHub URL for a new tab, or choose one"
+	case a.pal.mode == paletteRepositories:
+		label, placeholder = "Switch repository", "Type owner/repo or a GitHub URL, or choose one"
+	}
+	query := bindText(&a.pal.query)
+	typed := func() { a.pal.query = query.Peek() }
+	move := func(by int) func() {
+		return func() {
+			typed()
+			a.pal.index, a.pal.reveal = min(max(a.paletteIndex()+by, 0), max(len(a.paletteMatches())-1, 0)), true
+		}
+	}
+	ui.TextInputBase(query).Placeholder(placeholder).
+		OnChange(func() {
+			typed()
+			a.pal.index, a.pal.reveal = 0, true
+		}).
+		OnSubmit(func() {
+			typed()
+			if items := a.paletteMatches(); len(items) > 0 {
+				choose(items[a.paletteIndex()].run)
+			}
+		}).
+		Label(label).AutoFocus().
+		OnShortcut(0, ui.KeyDown, move(1)).OnShortcut(ui.Ctrl, ui.KeyN, move(1)).
+		OnShortcut(0, ui.KeyUp, move(-1)).OnShortcut(ui.Ctrl, ui.KeyP, move(-1)).
+		Style(s.Grow(1), s.FontSize(15))
+}
+
+// paletteRows are the matches, under their groups' titles before typing;
+// the row chosen scrolls into view as it changes.
+func (a *App) paletteRows(pal *palette, choose func(func())) {
+	items := a.pal.matches
+	if len(items) == 0 {
+		ui.Text("Nothing matches.").Style(s.FontSize(13), s.TextColor(pal.textFaint), s.Padding(12))
+	}
+	rows := make([]ui.Element, len(items))
+	last := groupTop
+	for i, it := range items {
+		if a.pal.query == "" && it.group != last && it.group != groupTop {
+			title := groupTitles[it.group]
+			if it.group == groupItem {
+				title = a.kind.Label()
+			}
+			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(pal.textFaint), s.Padding(10, 10, 4, 10))
+		}
+		last = it.group
+		chosen := func() bool { return a.paletteIndex() == i }
+		run := it.run
+		rows[i] = ui.Row().Style(s.Height(36), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(8), s.Cursor(s.CursorPointer),
+			s.Background(color(func() s.Color { return either(chosen(), s.Palette.Accent.Alpha(0.14), s.Transparent) })),
+			s.When(liveIf(func() bool { return !chosen() }), s.Hover(s.Background(pal.rowHover))), eased).
+			OnClick(func() { choose(run) }).
+			Children(func() {
+				tint := it.color
+				if tint == (s.Color{}) {
+					tint = pal.textMuted
+				}
+				ui.Icon(it.icon).Style(s.Width(15), s.Height(15), s.TextColor(tint), s.NoShrink(true))
+				ui.Text(it.title).Style(s.FontSize(13.5), s.TextColor(pal.text), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0), s.MaxWidth(380))
+				ui.Text(it.detail).Style(s.FontSize(12.5), s.TextColor(pal.textFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				if it.keys != "" {
+					ui.Text(it.keys).Style(s.FontSize(11), s.TextColor(pal.textMuted), s.Padding(1, 6), s.Radius(4), s.Background(pal.chip), s.SingleLine(true), s.NoShrink(true))
+				}
+			})
+	}
+	if a.pal.mode == paletteRepositories && a.ws.accountRepos == nil {
+		ui.Text(live(func() string {
+			if a.ws.accountReposError != "" {
+				return "Could not load your repositories: " + a.ws.accountReposError
+			}
+			return "Loading your repositories…"
+		})).Style(s.FontSize(12), s.TextColor(pal.textFaint), s.Padding(10))
+	}
+	reveal := func(i int) {
+		if i < len(rows) {
+			rows[i].ScrollIntoView(ui.ScrollIntoViewOptions{})
+		}
+	}
+	reveal(a.paletteIndex())
+	ui.Watch(live(a.paletteIndex), func(i, _ int) { reveal(i) })
 }
 
 func isASCIIAlphaNum(b byte) bool {

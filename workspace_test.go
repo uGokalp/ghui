@@ -3,8 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestReviewsLoadedAfterTabsShowInEveryTab(t *testing.T) {
@@ -93,7 +91,7 @@ func TestCIRunsAreCountedOnlyWhenAsked(t *testing.T) {
 	if n := countCalls(); n != 0 {
 		t.Fatalf("showing tabs and switching repositories read CI runs %d times", n)
 	}
-	tt := ui.NewTester(w.view, 1400, 800)
+	tt := newTester(w.view, 1400, 800)
 	tt.Frame()
 	if err := tt.Click("GitHub Actions"); err != nil {
 		t.Fatal(err)

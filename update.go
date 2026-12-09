@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -203,32 +204,43 @@ func (w *Workspace) versionDetail() string {
 }
 
 // updateButton checks for a new version, or installs the one found.
-func (w *Workspace) updateButton(c *ui.Context) {
-	u := w.update
-	available := w.updateAvailable()
-	switch {
-	case u.installing:
-		button(c, "Updating…", neutralButton, true).Shrink(0)
-	case available != "":
-		button(c, "Update to "+available, primaryButton, false).Shrink(0).OnClick(w.installUpdate)
-	case u.checking:
-		button(c, "Checking…", neutralButton, true).Shrink(0)
-	default:
-		button(c, "Check for Updates", neutralButton, appVersion() == "").Shrink(0).OnClick(func() { w.checkForUpdates(true) })
-	}
+func (w *Workspace) updateButton() {
+	on(func() int {
+		switch {
+		case w.update.installing:
+			return 0
+		case w.updateAvailable() != "":
+			return 1
+		case w.update.checking:
+			return 2
+		}
+		return 3
+	}, func(which int) {
+		yes := func() bool { return true }
+		switch which {
+		case 0:
+			button("Updating…", neutralButton, yes).Style(s.NoShrink(true))
+		case 1:
+			button(live(func() string { return "Update to " + w.updateAvailable() }), primaryButton, nil).Style(s.NoShrink(true)).OnClick(w.installUpdate)
+		case 2:
+			button("Checking…", neutralButton, yes).Style(s.NoShrink(true))
+		default:
+			button("Check for Updates", neutralButton, func() bool { return appVersion() == "" }).Style(s.NoShrink(true)).OnClick(func() { w.checkForUpdates(true) })
+		}
+	})
 }
 
 // updateBanner tells, over the sidebar's footer, that a new version is
 // out, with the button that installs it.
-func (w *Workspace) updateBanner(c *ui.Context, pal *palette) {
-	available := w.updateAvailable()
-	if available == "" {
-		return
-	}
-	ui.Row(c).Margin(0, 10, 6, 10).Padding(8, 8, 8, 12).Gap(8).Radius(10).AlignItems(ui.Center).
-		Background(pal.card).Border(1, pal.divider).Children(func() {
-		ui.Text(c, "ghui "+available+" is out").FontSize(12.5).FontWeight(550).TextColor(pal.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		label := either(w.update.installing, "Updating…", "Update")
-		button(c, label, primaryButton, w.update.installing).Height(26).Padding(0, 10).FontSize(12.5).Shrink(0).OnClick(w.installUpdate)
+func (w *Workspace) updateBanner(pal *palette) {
+	when(func() bool { return w.updateAvailable() != "" }, func() {
+		ui.Row().Style(s.Margin(0, 10, 6, 10), s.Padding(8, 8, 8, 12), s.Gap(8), s.Radius(10), s.Align(s.Center),
+			s.Background(pal.card), s.BorderWidth(1), s.BorderColor(pal.divider)).Children(func() {
+			ui.Text(live(func() string { return "ghui " + w.updateAvailable() + " is out" })).
+				Style(s.FontSize(12.5), s.FontWeight(550), s.TextColor(pal.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			installing := func() bool { return w.update.installing }
+			button(live(func() string { return either(installing(), "Updating…", "Update") }), primaryButton, installing).
+				Style(s.Height(26), s.Padding(0, 10), s.FontSize(12.5), s.NoShrink(true)).OnClick(w.installUpdate)
+		})
 	})
 }

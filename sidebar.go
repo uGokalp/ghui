@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -62,173 +65,224 @@ func (a *App) startOpenCounts() {
 	})
 }
 
-func (a *App) sidebar(c *ui.Context, pal *palette) {
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Height(titleBarHeight).Shrink(0).DragWindow()
-		if a.activeIssue > 0 && a.diffVisible {
-			a.diffSidebar(c, pal)
-			return
-		}
-		ui.Column(c).Grow(1).MinHeight(0).Padding(0, 10).Gap(3).DragWindow().Children(func() {
-			a.repositoryHeader(c, pal)
-			a.navigation(c, pal)
+func (a *App) sidebar(pal *palette) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Row().Style(s.Height(titleBarHeight), s.NoShrink(true)).DragWindow()
+		when(func() bool { return a.activeIssue > 0 && a.diffVisible }, func() { a.diffSidebar(pal) }, func() {
+			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 10), s.Gap(3)).DragWindow().Children(func() {
+				a.repositoryHeader(pal)
+				a.navigation(pal)
+			})
+			a.ws.updateBanner(pal)
+			a.sidebarFooter(pal)
 		})
-		a.ws.updateBanner(c, pal)
-		a.sidebarFooter(c, pal)
 	})
 }
 
 // repositoryHeader names the repository, a long owner giving way to the
 // name; a click switches to another. Its tip goes below it, clear of the
 // window's controls above.
-func (a *App) repositoryHeader(c *ui.Context, pal *palette) {
-	url := a.repo.url()
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-		h := ui.ButtonBase(c.Key("repo")).Grow(1).MinWidth(0).Height(30).Padding(0, 8, 0, rowInset).Gap(4).Radius(8).AlignItems(ui.Center).
-			Justify(ui.Start).Label("Switch repository")
-		tipBelow(c, h, a.repo.String()+"\nSwitch repository"+a.hint("repository"))
-		h.Background(h.AnimateColor("bg", either(h.Hovered(), pal.rowHover, ui.Transparent), quick))
-		h.ContextMenu(func(m *ui.Menu) {
-			if m.Item("Switch Repository…").Chosen() {
-				a.openRepositoryPicker()
-			}
-			if m.Item("New Tab…").Chosen() {
-				a.ws.newTab()
-			}
-			m.Separator()
-			a.repositoryMenu(m, a.repo)
-			if m.Item("Open on GitHub").Chosen() {
-				openBrowser(url)
-			}
-		})
-		h.OnClick(a.openRepositoryPicker).Children(func() {
-			ui.Row(c).Shrink(1).MinWidth(0).Children(func() {
-				name := a.ws.alias(a.repo)
-				if name == "" {
-					name = a.repo.Name
-					if a.headerFitsOwner(c) {
-						ui.Text(c, a.repo.Owner+"/").FontSize(13).FontWeight(500).TextColor(pal.textFaint).SingleLine().Shrink(0)
-					}
-				}
-				ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(pal.textMuted).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
+func (a *App) repositoryHeader(pal *palette) {
+	on(func() Repository { return a.repo }, func(repo Repository) {
+		url := repo.url()
+		ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+			h := ui.ButtonBase().Label("Switch repository").
+				Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(30), s.Padding(0, 8, 0, rowInset), s.Gap(4), s.Radius(8), s.Align(s.Center), s.Justify(s.Start),
+					s.Background(s.Transparent), s.Hover(s.Background(pal.rowHover)), eased).
+				Group()
+			tipBelow(h, repo.String()+"\nSwitch repository"+a.hint("repository"))
+			h.ContextMenu(func(m *ui.Menu) {
+				m.Item("Switch Repository…").OnClick(a.openRepositoryPicker)
+				m.Item("New Tab…").OnClick(a.ws.newTab)
+				m.Separator()
+				a.repositoryMenu(m, repo)
+				m.Item("Open on GitHub").OnClick(func() { openBrowser(url) })
 			})
-			ic := ui.Icon(c, iconChevronDown).Size(12, 12).Shrink(0)
-			ic.TextColor(ic.AnimateColor("fg", either(h.Hovered(), pal.textMuted, pal.textFaint), quick))
+			h.OnClick(a.openRepositoryPicker).Children(func() {
+				type title struct {
+					alias string
+					owner bool
+				}
+				on(func() title {
+					alias := a.ws.alias(repo)
+					return title{alias, alias == "" && a.headerFitsOwner()}
+				}, func(t title) {
+					ui.Row().Style(s.Shrink(1), s.MinWidth(0)).Children(func() {
+						name := t.alias
+						if name == "" {
+							name = repo.Name
+						}
+						if t.owner {
+							ui.Text(repo.Owner+"/").Style(s.FontSize(13), s.FontWeight(500), s.TextColor(pal.textFaint), s.SingleLine(true), s.NoShrink(true))
+						}
+						ui.Text(name).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(pal.textMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).TruncateMiddle()
+					})
+				})
+				ui.Icon(iconChevronDown).Style(s.Width(12), s.Height(12), s.NoShrink(true),
+					s.TextColor(pal.textFaint), s.GroupHover(s.TextColor(pal.textMuted)), eased)
+			})
+			on(func() bool { return a.ws.isFavorite(repo) }, func(starred bool) {
+				what := either(starred, "Remove from favorites", "Add to favorites")
+				star := iconButton(either(starred, iconStarFilled, iconStar), "").Label(what).Style(s.NoShrink(true))
+				if starred {
+					star.Style(s.TextColor(pal.attention), s.Hover(s.TextColor(pal.attention)))
+				}
+				tipBelow(star, what+a.hint("favorite"))
+				star.OnClick(func() { a.ws.toggleFavorite(repo) })
+			})
 		})
-		starred := a.ws.isFavorite(a.repo)
-		star := iconButton(c, either(starred, iconStarFilled, iconStar), "").Shrink(0).Label(either(starred, "Remove from favorites", "Add to favorites"))
-		tipBelow(c, star, either(starred, "Remove from favorites", "Add to favorites")+a.hint("favorite"))
-		if starred {
-			star.TextColor(pal.attention)
-		}
-		star.OnClick(func() { a.ws.toggleFavorite(a.repo) })
 	})
 }
 
 // headerFitsOwner tells whether the repository's owner and name both fit
 // the header; else it shows the name alone, which tells repositories of
 // one owner apart.
-func (a *App) headerFitsOwner(c *ui.Context) bool {
+func (a *App) headerFitsOwner() bool {
 	const around = 10*2 + 28 + 2 + rowInset + 8 + 4 + 12
-	owner, _ := c.MeasureText(0, ui.Span{Text: a.repo.Owner + "/", Size: 13, Weight: 500})
-	name, _ := c.MeasureText(0, ui.Span{Text: a.repo.Name, Size: 13, Weight: 600})
+	owner := ui.ShapeText(a.repo.Owner+"/", s.Of(s.FontSize(13), s.FontWeight(500)), 0).Width
+	name := ui.ShapeText(a.repo.Name, s.Of(s.FontSize(13), s.FontWeight(600)), 0).Width
 	return owner+name <= a.ws.sidebarWidth-around
 }
 
+// tipDelay is how long the pointer rests on a control before tipBelow's
+// tip shows, as long as MyGo's own tooltips wait.
+const tipDelay = 600 * time.Millisecond
+
 // tipBelow is a tooltip under anchor, for controls near the window's top
 // edge, where one above would sit under the traffic lights.
-func tipBelow(c *ui.Context, anchor ui.Element, text string) {
-	pal := paletteFor(c)
-	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		tip.MaxWidth(320).Padding(5, 8).Radius(5).Background(pal.text).TextColor(pal.card).FontSize(12).
-			Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
-		tip.Children(func() { ui.Text(c, text) })
-		tip.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0, 0, 0)
+func tipBelow(anchor ui.Element, text string) {
+	pal := paletteFor()
+	c := ui.Current()
+	shown := ui.NewSignal(false)
+	var cancel func()
+	hide := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		shown.Set(false)
+	}
+	anchor.OnHover(func(in bool) {
+		hide()
+		if in {
+			cancel = c.After(tipDelay, func() { shown.Set(true) })
+		}
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			hide()
+		}
+	})
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	ui.Show(shown, func() {
+		ui.AttachTo(anchor, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 6}, func(tip ui.Element) {
+			tip.Role(ui.RoleTooltip).Style(s.MaxWidth(320), s.Padding(5, 8), s.Radius(5), s.Background(pal.text), s.TextColor(pal.card), s.FontSize(12),
+				s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}))
+			ui.Text(text)
+		})
 	})
 }
 
 // sidebarTheme draws MyGo's sidebar in kero's colors: rows on the wash,
 // gray icons, and the chosen row lit in gray while it has the focus.
-func sidebarTheme(c *ui.Context, pal *palette) *ui.Theme {
-	t := *c.Theme()
-	t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Transparent, pal.rowHover, pal.rowSelected
+func sidebarTheme(pal *palette) *ui.Theme {
+	t := *theme()
+	t.Surface, t.SurfaceHover, t.SurfacePressed = s.Transparent, pal.rowHover, pal.rowSelected
 	t.Text, t.TextMuted = pal.text, pal.textFaint
 	t.Accent, t.InactiveAccent, t.AccentText = pal.textMuted, pal.textMuted, onChosen(pal)
 	return &t
 }
 
 // onChosen colors text on the item chosen while the sidebar has the focus.
-func onChosen(pal *palette) ui.Color {
-	return either(pal.dark, pal.card, ui.Hex("#ffffff"))
+func onChosen(pal *palette) s.Color {
+	return either(pal.dark, pal.card, s.Hex("#ffffff"))
+}
+
+// navShownNow is the sidebar's item for what the tab shows.
+func (a *App) navShownNow() string {
+	if a.inboxShown {
+		return "inbox"
+	}
+	return a.kind.key()
 }
 
 // navigation is the sidebar's list: the inbox, the tab's lists and the
 // favorites. A click on an item, or the keys choosing it, does what the
 // item does; a click on the item shown goes back to its list.
-func (a *App) navigation(c *ui.Context, pal *palette) {
-	shown := "inbox"
-	if !a.inboxShown {
-		shown = a.kind.key()
-	}
-	if shown != a.navShown {
-		a.navChoice, a.navShown = shown, shown
-	}
-	ui.Themed(c, sidebarTheme(c, pal)).Background(ui.Transparent).Grow(1).MinHeight(0).Children(func() {
-		ui.Sidebar(c, &a.navChoice, func() {
-			inbox := ""
-			if a.ws.inbox.loaded {
-				if n := a.ws.inboxCount(inboxReviews); n > 0 {
-					inbox = strconv.Itoa(n)
-				}
-			}
-			a.navItem(c, pal, "inbox", iconInbox, "Inbox", inbox).
-				Tooltip("Reviews, assignments and mentions across your repositories" + a.hint("inbox"))
-			for _, kind := range []ItemKind{KindPRs, KindIssues} {
-				count := ""
-				if n, ok := a.openCounts[kind]; ok {
-					count = formatCount(n)
-				}
-				label := either(kind == KindPRs, "Pull requests", "Issues")
-				a.navItem(c, pal, kind.key(), either(kind == KindPRs, iconPROpen, iconIssueOpen), label, count).Tooltip(label + a.hint(kind.key()))
-			}
-			ui.SidebarSection(c, "Favorites", nil, func() {
-				if len(a.ws.favorites) == 0 {
-					ui.Text(c, "Star a repository to keep it here.").FontSize(12).TextColor(pal.textFaint).Padding(2, 0, 0, rowInset)
-				}
-				for _, group := range favoritesByOwner(a.ws.favorites) {
-					ui.Text(c, group[0].Owner).FontSize(11.5).FontWeight(500).TextColor(pal.textFaint).SingleLine().TruncateMiddle().
-						Padding(6, 10, 2, rowInset)
-					for _, r := range group {
-						a.favoriteItem(c, pal, r, group)
+func (a *App) navigation(pal *palette) {
+	choice := ui.NewSignal(a.navShownNow())
+	ui.Watch(live(a.navShownNow), func(v, _ string) { choice.Set(v) })
+	ui.Themed(sidebarTheme(pal)).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Sidebar(choice, func() {
+			a.navItem(pal, choice, "inbox", iconInbox, "Inbox", func() string {
+				if a.ws.inbox.loaded {
+					if n := a.ws.inboxCount(inboxReviews); n > 0 {
+						return strconv.Itoa(n)
 					}
 				}
-			}).Margin(13, 0, 0, 0)
-		}).Bind(&a.navHandle).Grow(1).MinHeight(0).Padding(0).Gap(3).Background(ui.Transparent).OnChange(func() {
-			if a.navChoice != a.navShown {
-				id := a.navChoice
-				a.navChoice = a.navShown
+				return ""
+			}).Tooltip(live(func() string { return "Reviews, assignments and mentions across your repositories" + a.hint("inbox") }))
+			for _, kind := range []ItemKind{KindPRs, KindIssues} {
+				label := either(kind == KindPRs, "Pull requests", "Issues")
+				a.navItem(pal, choice, kind.key(), either(kind == KindPRs, iconPROpen, iconIssueOpen), label, func() string {
+					if n, ok := a.openCounts[kind]; ok {
+						return formatCount(n)
+					}
+					return ""
+				}).Tooltip(live(func() string { return label + a.hint(kind.key()) }))
+			}
+			ui.SidebarSection("Favorites", nil, func() {
+				on(a.favoritesKey, func(string) {
+					if len(a.ws.favorites) == 0 {
+						ui.Text("Star a repository to keep it here.").Style(s.FontSize(12), s.TextColor(pal.textFaint), s.Padding(2, 0, 0, rowInset))
+					}
+					for _, group := range favoritesByOwner(a.ws.favorites) {
+						ui.Text(group[0].Owner).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(pal.textFaint), s.SingleLine(true), s.Padding(6, 10, 2, rowInset)).TruncateMiddle()
+						for _, r := range group {
+							a.favoriteItem(pal, choice, r, group)
+						}
+					}
+				})
+			}).Style(s.Padding(0)).Style(s.Margin(13, 0, 0, 0))
+		}).Ref(&a.navHandle).Style(s.Grow(1), s.MinHeight(0), s.Padding(0), s.Gap(3), s.Background(s.Transparent)).OnChange(func() {
+			if id, shown := choice.Peek(), a.navShownNow(); id != shown {
+				choice.Set(shown)
 				a.chooseNav(id)
 			}
 		})
 	})
 }
 
-func (a *App) navItem(c *ui.Context, pal *palette, id string, icon *ui.SVG, label, count string) ui.Element {
-	item := ui.SidebarItem(c, id, icon, label).Height(34).Padding(0, 10, 0, rowInset).Gap(10).Radius(8).Border(1, ui.Transparent).FontSize(13.5)
-	lit := false
-	if id == a.navChoice {
-		item.FontWeight(600)
-		chosen(item, pal)
-		lit = a.navHandle.Focused(c)
+// favoritesKey is what the favorites shown are made of.
+func (a *App) favoritesKey() string {
+	var b strings.Builder
+	for _, r := range a.ws.favorites {
+		b.WriteString(r.lower())
+		b.WriteByte(' ')
 	}
-	item.OnClick(func() {
-		a.chooseNav(id)
-		// The click has acted, so the Sidebar's notice of it does not.
-		a.navChoice = a.navShown
-	})
-	if count != "" {
+	fmt.Fprintf(&b, "|%s|%d|%t|%s", a.repo.lower(), a.ws.aliasVersion, a.ws.shortNames, a.tabsKey())
+	return b.String()
+}
+
+// lit is whether the item id is chosen while the sidebar has the focus.
+func (a *App) lit(choice *ui.Signal[string], id string) func() bool {
+	return live(func() bool { return choice.Get() == id && a.navHandle.Focused() })
+}
+
+func (a *App) navItem(pal *palette, choice *ui.Signal[string], id string, icon *ui.SVG, label string, count func() string) ui.Element {
+	item := ui.SidebarItem(id, icon, label).Style(s.Height(34), s.Padding(0, 10, 0, rowInset), s.Gap(10), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Transparent), s.FontSize(13.5),
+		s.When(func() bool { return choice.Get() == id }, s.FontWeight(600), chosen(pal)))
+	// The click acts, and leaves the Sidebar's choice to what is shown.
+	item.OnClick(func() { a.chooseNav(id) })
+	if count != nil {
+		count = live(count)
+		lit := a.lit(choice, id)
 		item.Children(func() {
-			ui.Text(c, count).FontSize(12.5).FontWeight(400).TextColor(either(lit, onChosen(pal).Alpha(0.75), pal.textFaint)).FontFeatures("tnum")
+			ui.Text(count).Hidden(func() bool { return count() == "" }).
+				Style(s.FontSize(12.5), s.FontWeight(400), s.TextColor(func() s.Color { return either(lit(), onChosen(pal).Alpha(0.75), pal.textFaint) }), s.FontFeatures("tnum"))
 		})
 	}
 	return item
@@ -236,23 +290,23 @@ func (a *App) navItem(c *ui.Context, pal *palette, id string, icon *ui.SVG, labe
 
 // favoriteItem is a starred repository; choosing it shows it in its tab,
 // opening a tab for it if none has it.
-func (a *App) favoriteItem(c *ui.Context, pal *palette, r Repository, group []Repository) {
+func (a *App) favoriteItem(pal *palette, choice *ui.Signal[string], r Repository, group []Repository) {
 	w := a.ws
 	here := r.lower() == a.repo.lower()
 	id := "fav:" + r.lower()
+	lit := a.lit(choice, id)
 	// The item's own label cuts names at their end, where repositories
 	// that share a prefix differ, so the name is a child cut in its middle,
 	// growing over the empty label.
-	item := a.navItem(c, pal, id, iconRepo, "", "").Height(30).Gap(8).
-		Label("Open " + r.String()).Tooltip(r.String()).FontSize(13).FontWeight(either(here, 600, 500))
-	if !(a.navChoice == id && a.navHandle.Focused(c)) {
-		item.TextColor(either(here, pal.text, pal.textMuted))
-	}
+	item := a.navItem(pal, choice, id, iconRepo, "", nil).
+		Style(s.Height(30), s.Gap(8), s.FontSize(13), s.FontWeight(s.Weight(either(here, 600, 500))),
+			s.TextColor(func() s.Color { return either(lit(), onChosen(pal), either(here, pal.text, pal.textMuted)) })).
+		Label("Open " + r.String()).Tooltip(r.String())
 	item.ContextMenu(func(m *ui.Menu) { a.repositoryMenu(m, r) })
 	item.Children(func() {
-		ui.Text(c, w.shortLabel(r, group)).SingleLine().TruncateMiddle().Grow(1000).Shrink(1).MinWidth(0)
+		ui.Text(w.shortLabel(r, group)).Style(s.SingleLine(true), s.Grow(1000), s.Shrink(1), s.MinWidth(0)).TruncateMiddle()
 		if w.find(r) >= 0 && !here {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(pal.textFaint).Shrink(0).Tooltip("Open in a tab")
+			ui.Box().Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(pal.textFaint), s.NoShrink(true)).Tooltip("Open in a tab")
 		}
 	})
 }
@@ -275,60 +329,68 @@ func (a *App) chooseNav(id string) {
 }
 
 // sidebarFooter shows the repository's GitHub Actions runs, and stops them.
-func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
-	ui.Row(c).Height(40).Shrink(0).Padding(0, 12, 4, 12).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
-		iconButton(c, iconExternal, "Open "+a.repo.String()+" on GitHub").OnClick(func() { openBrowser(a.repo.url()) })
-		iconButton(c, iconSearch, "Search commands, "+a.kind.Plural()+" and files"+a.hint("palette")).OnClick(a.togglePalette)
-		iconButton(c, iconSettings, "Settings"+a.hint("settings")).OnClick(func() { a.ws.openSettings(settingsGeneral) })
-		ui.Spacer(c)
-		ci := ui.ButtonBase(c).Height(26).Padding(0, 2).Radius(6).AlignItems(ui.Center).Label("GitHub Actions").
-			Tooltip("GitHub Actions: " + a.ciCountsLabel() + "\nClick to count the runs" + a.hint("ci.count") + ", right-click to open them")
-		ci.Background(ci.AnimateColor("bg", either(ci.Hovered(), pal.rowHover, ui.Transparent), quick))
+func (a *App) sidebarFooter(pal *palette) {
+	ui.Row().Style(s.Height(40), s.NoShrink(true), s.Padding(0, 12, 4, 12), s.Gap(2), s.Align(s.Center)).DragWindow().Children(func() {
+		iconButton(iconExternal, live(func() string { return "Open " + a.repo.String() + " on GitHub" })).OnClick(func() { openBrowser(a.repo.url()) })
+		iconButton(iconSearch, live(func() string { return "Search commands, " + a.kind.Plural() + " and files" + a.hint("palette") })).OnClick(a.togglePalette)
+		iconButton(iconSettings, live(func() string { return "Settings" + a.hint("settings") })).OnClick(func() { a.ws.openSettings(settingsGeneral) })
+		ui.Spacer()
+		ci := ui.ButtonBase().Label("GitHub Actions").
+			Tooltip(live(func() string {
+				return "GitHub Actions: " + a.ciCountsLabel() + "\nClick to count the runs" + a.hint("ci.count") + ", right-click to open them"
+			})).
+			Style(s.Height(26), s.Padding(0, 2), s.Radius(6), s.Align(s.Center), s.Background(s.Transparent), s.Hover(s.Background(pal.rowHover)), eased)
 		ci.ContextMenu(func(m *ui.Menu) {
-			if m.Item("Open Runs on GitHub").Chosen() {
-				openBrowser(a.repo.url() + "/actions")
-			}
+			m.Item("Open Runs on GitHub").OnClick(func() { openBrowser(a.repo.url() + "/actions") })
 		})
+		type runs struct {
+			loading, known, failed bool
+			running, queued        int
+		}
 		ci.OnClick(a.startCICounts).Children(func() {
-			switch {
-			case a.ciCountsLoading:
-				ui.Text(c, "Counting runs…").FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
-				return
-			case !a.ciCountsKnown:
-				ui.Text(c, either(a.ciCountsError != "", "CI runs unavailable", "Count CI runs")).FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
-				return
-			}
-			if a.ciInProgress == 0 && a.ciQueued == 0 {
-				ui.Text(c, "No CI runs").FontSize(12).TextColor(pal.textFaint).Padding(0, 6)
-				return
-			}
-			if a.ciInProgress > 0 {
-				ciChip(c, pal, pal.attention, a.ciInProgress, "running")
-			}
-			if a.ciQueued > 0 {
-				ciChip(c, pal, pal.textFaint, a.ciQueued, "queued")
-			}
+			on(func() runs {
+				return runs{a.ciCountsLoading, a.ciCountsKnown, a.ciCountsError != "", a.ciInProgress, a.ciQueued}
+			}, func(r runs) {
+				faint := func(text string) {
+					ui.Text(text).Style(s.FontSize(12), s.TextColor(pal.textFaint), s.Padding(0, 6))
+				}
+				switch {
+				case r.loading:
+					faint("Counting runs…")
+				case !r.known:
+					faint(either(r.failed, "CI runs unavailable", "Count CI runs"))
+				case r.running == 0 && r.queued == 0:
+					faint("No CI runs")
+				default:
+					if r.running > 0 {
+						ciChip(pal, pal.attention, r.running, "running")
+					}
+					if r.queued > 0 {
+						ciChip(pal, pal.textFaint, r.queued, "queued")
+					}
+				}
+			})
 		})
 	})
 }
 
-func ciChip(c *ui.Context, pal *palette, dot ui.Color, n int, what string) {
-	ui.Row(c).Height(24).Padding(0, 7).Gap(5).AlignItems(ui.Center).Label(formatCount(n) + " " + what).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(dot)
-		ui.Text(c, formatCount(n)+" "+what).FontSize(12).FontWeight(500).TextColor(pal.textMuted).FontFeatures("tnum")
+func ciChip(pal *palette, dot s.Color, n int, what string) {
+	ui.Row().Style(s.Height(24), s.Padding(0, 7), s.Gap(5), s.Align(s.Center)).Label(formatCount(n) + " " + what).Children(func() {
+		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dot))
+		ui.Text(formatCount(n)+" "+what).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(pal.textMuted), s.FontFeatures("tnum"))
 	})
 }
 
 // repositoryMenu is what a repository's context menu offers wherever it is
 // named: starring it and copying its link.
 func (a *App) repositoryMenu(m *ui.Menu, r Repository) {
-	if m.Item(either(a.ws.isFavorite(r), "Remove from Favorites", "Add to Favorites")).Chosen() {
+	m.Item(either(a.ws.isFavorite(r), "Remove from Favorites", "Add to Favorites")).OnClick(func() {
 		a.ws.toggleFavorite(r)
-	}
-	if m.Item("Rename…").Chosen() {
+	})
+	m.Item("Rename…").OnClick(func() {
 		a.ws.startRename(r)
-	}
-	if m.Item("Copy GitHub URL").Chosen() {
+	})
+	m.Item("Copy GitHub URL").OnClick(func() {
 		a.copyText(r.url())
-	}
+	})
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -333,21 +334,28 @@ func (a *App) keysLabel(cmd *command) string {
 
 // shortcuts declares the commands' keys. Keys the menu bar has are left
 // to it, so that a command runs once.
-func (a *App) shortcuts(c *ui.Context) {
-	if a.ws.settings.open {
-		return
-	}
+func (a *App) shortcuts() {
 	if len(a.cmdRunners) != len(commands) {
 		a.cmdRunners = make([]func(), len(commands))
 		for i, cmd := range commands {
-			cmd := cmd
 			a.cmdRunners[i] = func() { cmd.run(a) }
 		}
 	}
-	a.keyScratch = a.ws.keys.listeningInto(a.keyScratch[:0], a.enabled, a.typingNow)
-	for _, use := range a.keyScratch {
-		c.OnWindowShortcut(use.key.Mods, use.key.Key, a.cmdRunners[use.index])
-	}
+	on(func() string {
+		if a.ws.settings.open {
+			return ""
+		}
+		a.keyScratch = a.ws.keys.listeningInto(a.keyScratch[:0], a.enabled, a.typing())
+		var b strings.Builder
+		for _, use := range a.keyScratch {
+			fmt.Fprintf(&b, "%d:%d:%d;", use.index, use.key.Mods, use.key.Key)
+		}
+		return b.String()
+	}, func(string) {
+		for _, use := range slices.Clone(a.keyScratch) {
+			ui.Shortcut(use.key.Mods, use.key.Key, a.cmdRunners[use.index])
+		}
+	})
 }
 
 func (a *App) enabled(cmd *command) bool { return cmd.enabled(a) }
@@ -359,11 +367,11 @@ func (a *App) commandWords(cmd *command) string {
 // keyRowIndex is the row of the list the keys are on, -1 for none: the
 // list's choice, which j and k move as the arrow keys do.
 func (a *App) keyRowIndex() int {
-	i := *a.listState().Selected
-	if i >= len(a.visibleIssues()) {
+	chosen := a.listState().chosen
+	if chosen == 0 {
 		return -1
 	}
-	return i
+	return slices.IndexFunc(a.visibleIssues(), func(i Issue) bool { return i.Number == chosen })
 }
 
 func (a *App) keyRow() int {
@@ -374,7 +382,7 @@ func (a *App) keyRow() int {
 }
 
 func (a *App) setKeyRow(number int) {
-	*a.listState().Selected = slices.IndexFunc(a.visibleIssues(), func(i Issue) bool { return i.Number == number })
+	a.listState().chosen = number
 }
 
 func (a *App) openKeyRow() { a.openIssue(a.keyRow()) }
@@ -394,8 +402,8 @@ func (a *App) moveCursor(by int) {
 	} else {
 		i = min(max(i+by, 0), n-1)
 	}
-	*s.Selected = i
-	s.ScrollIntoView(i)
+	s.chosen = a.visibleIssues()[i].Number
+	s.ScrollTo(i, 0)
 }
 
 func (a *App) toggleViewed() {

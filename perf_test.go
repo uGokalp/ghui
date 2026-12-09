@@ -31,9 +31,9 @@ func TestDiffScrollPerf(t *testing.T) {
 	a.setDiffFiles(files)
 	a.diffVisible, a.diffLoaded, a.diffFor = true, true, number
 	var build time.Duration
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(func() {
 		s := time.Now()
-		a.view(c)
+		a.view()
 		build += time.Since(s)
 	}, 1440, 860)
 	start := time.Now()
@@ -47,11 +47,11 @@ func TestDiffScrollPerf(t *testing.T) {
 	}
 	var frames []frame
 	step := float32(-150)
-	tt.Scroll(800, 500, 0, step)
+	tt.Scroll(ui.Point{X: 800, Y: 500}, 0, step)
 	tt.Frame()
 	if first, _ := a.diffList.Visible(); first == 0 {
 		step = -step
-		tt.Scroll(800, 500, 0, step)
+		tt.Scroll(ui.Point{X: 800, Y: 500}, 0, step)
 		tt.Frame()
 	}
 	first, last := a.diffList.Visible()
@@ -59,7 +59,7 @@ func TestDiffScrollPerf(t *testing.T) {
 	for i := range 4000 {
 		build = 0
 		s := time.Now()
-		tt.Scroll(800, 500, 0, step)
+		tt.Scroll(ui.Point{X: 800, Y: 500}, 0, step)
 		tt.Frame()
 		frames = append(frames, frame{i, time.Since(s), build, a.currentFile()})
 		if a.diffList.AtEnd() {

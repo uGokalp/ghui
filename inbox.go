@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -64,7 +66,7 @@ type inboxState struct {
 	loaded  bool
 	err     string
 	read    int
-	list    ui.ListState
+	list    *place
 	// viewer is the account's login; teams its teams as org/slug, lower
 	// case, nil when they could not be read.
 	viewer string
@@ -242,80 +244,110 @@ func (w *Workspace) inboxRows() []inboxRow {
 	return rows
 }
 
-func (a *App) inboxView(c *ui.Context, pal *palette) {
+func (a *App) inboxView(pal *palette) {
 	in := &a.ws.inbox
-	if in.err != "" {
-		ui.Column(c).Padding(12, 14, 0).Children(func() { notice(c, "The inbox could not be loaded: "+in.err) })
-	}
-	a.inboxFilterBar(c, pal)
-	rows := a.ws.inboxRows()
-	switch {
-	case len(rows) == 0 && in.loading:
-		ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Label("Loading the inbox") })
-		return
-	case len(rows) == 0 && in.loaded:
-		ui.Column(c).Grow(1).Center().Gap(6).Children(func() {
-			ui.Text(c, either(in.filter == "" && len(in.items) == 0, "Nothing waiting on you", "Nothing here")).FontSize(15).FontWeight(600)
-			ui.Text(c, "Review requests, assignments, mentions and your open pull requests show here.").FontSize(13).TextColor(pal.textMuted)
-		})
-		return
-	}
-	now := time.Now()
-	items := in.items
-	ls := &in.list
-	ls.Header = func(i int) bool { return rows[i].item < 0 }
-	ls.Key = func(i int) any {
-		if rows[i].item < 0 {
-			return "s" + strconv.Itoa(int(rows[i].section))
+	ui.Column().Style(s.Padding(12, 14, 0)).Hidden(live(func() bool { return in.err == "" })).Children(func() {
+		notice(live(func() string { return "The inbox could not be loaded: " + in.err }))
+	})
+	a.inboxFilterBar(pal)
+	lines := ui.NewMemoFunc(live(a.ws.inboxLines), func(x, y []inboxLine) bool { return reflect.DeepEqual(x, y) })
+	on(func() int {
+		switch {
+		case len(lines.Get()) == 0 && in.loading:
+			return 0
+		case len(lines.Get()) == 0 && in.loaded:
+			return 1
 		}
-		return items[rows[i].item].Issue.URL
-	}
-	ls.Label = func(i int) string {
-		if rows[i].item < 0 {
-			return inboxTitles[rows[i].section]
+		return 2
+	}, func(which int) {
+		switch which {
+		case 0:
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner().Label("Loading the inbox") })
+		case 1:
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+				ui.Text(live(func() string {
+					return either(in.filter == "" && len(in.items) == 0, "Nothing waiting on you", "Nothing here")
+				})).Style(s.FontSize(15), s.FontWeight(600))
+				ui.Text("Review requests, assignments, mentions and your open pull requests show here.").Style(s.FontSize(13), s.TextColor(pal.textMuted))
+			})
+		default:
+			on(in.place, func(p *place) { a.inboxList(pal, lines, p) })
 		}
-		return items[rows[i].item].Issue.Title
+	})
+}
+
+// inboxLine is a row of the inbox's list: a section's header, or an item.
+type inboxLine struct {
+	section inboxSection
+	header  bool
+	item    inboxItem
+}
+
+func (w *Workspace) inboxLines() []inboxLine {
+	rows := w.inboxRows()
+	lines := make([]inboxLine, len(rows))
+	for i, r := range rows {
+		lines[i] = inboxLine{section: r.section, header: r.item < 0}
+		if r.item >= 0 {
+			lines[i].item = w.inbox.items[r.item]
+		}
 	}
-	ui.List(c.Key("inbox"), ls, len(rows), func(i int) {
-		r := rows[i]
-		if r.item < 0 {
-			ui.Row(c).Height(34).Padding(10, 18, 0).Gap(8).AlignItems(ui.Center).Background(pal.card).Children(func() {
-				ui.Text(c, inboxTitles[r.section]).FontSize(12.5).FontWeight(650).TextColor(pal.textMuted)
-				ui.Text(c, strconv.Itoa(a.ws.inboxCount(r.section))).FontSize(12).TextColor(pal.textFaint).FontFeatures("tnum")
+	return lines
+}
+
+func (a *App) inboxList(pal *palette, lines *ui.Memo[[]inboxLine], p *place) {
+	key := func(l inboxLine) string {
+		if l.header {
+			return "s" + strconv.Itoa(int(l.section))
+		}
+		return l.item.Issue.URL
+	}
+	list := ui.List(lines, key, func(l inboxLine, _ ui.ListRow) {
+		if l.header {
+			ui.Row().Style(s.Height(34), s.Padding(10, 18, 0), s.Gap(8), s.Align(s.Center), s.Background(pal.card)).Children(func() {
+				ui.Text(inboxTitles[l.section]).Style(s.FontSize(12.5), s.FontWeight(650), s.TextColor(pal.textMuted))
+				ui.Text(live(func() string { return strconv.Itoa(a.ws.inboxCount(l.section)) })).
+					Style(s.FontSize(12), s.TextColor(pal.textFaint), s.FontFeatures("tnum"))
 			})
 			return
 		}
-		a.inboxItemRow(c, pal, items[r.item], now)
-	}).Grow(1).MinHeight(0).Padding(0, 0, 16)
+		a.inboxItemRow(pal, l.item)
+	}).Header(func(l inboxLine) bool { return l.header }).
+		RowLabel(func(l inboxLine) string {
+			if l.header {
+				return inboxTitles[l.section]
+			}
+			return l.item.Issue.Title
+		}).
+		Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 0, 16))
+	keepPlace(list, p)
 }
 
-func (a *App) inboxItemRow(c *ui.Context, pal *palette, it inboxItem, now time.Time) {
+func (a *App) inboxItemRow(pal *palette, it inboxItem) {
 	issue := it.Issue
-	row := ui.ButtonBase(c.Key(issue.URL)).Padding(9, 18).Gap(12).AlignItems(ui.Center).Justify(ui.Start).
-		Label(issue.Title).Tooltip(it.Repo.String() + " #" + strconv.Itoa(issue.Number))
-	row.Background(row.AnimateColor("bg", either(row.Hovered(), pal.rowHover, ui.Transparent), quick))
+	row := ui.ButtonBase().Label(issue.Title).Tooltip(it.Repo.String()+" #"+strconv.Itoa(issue.Number)).
+		Style(s.Padding(9, 18), s.Gap(12), s.Align(s.Center), s.Justify(s.Start), s.Shrink(1),
+			s.Background(s.Transparent), s.Hover(s.Background(pal.rowHover)), eased)
 	row.ContextMenu(func(m *ui.Menu) {
 		url := issue.URL
-		if m.Item("Open on GitHub").Chosen() {
-			openBrowser(url)
-		}
-		if m.Item("Copy Link").Chosen() {
-			a.copyText(url)
-		}
+		m.Item("Open on GitHub").OnClick(func() { openBrowser(url) })
+		m.Item("Copy Link").OnClick(func() { a.copyText(url) })
 	})
 	row.OnClick(func() { a.openInboxItem(it) }).Children(func() {
-		ui.Icon(c, statusIcon(issue)).Size(16, 16).TextColor(statusColor(issue)).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, issue.Title).FontSize(14).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				ciIcon(c, issue.CIState)
+		ui.Icon(statusIcon(issue)).Style(s.Width(16), s.Height(16), s.TextColor(statusColor(issue)), s.NoShrink(true))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(issue.Title).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+				ciIcon(issue.CIState)
 			})
-			meta := fmt.Sprintf("%s #%d · %s · updated %s", it.Repo, issue.Number, authorName(issue.Author), relativeTime(it.updatedAt, now))
-			ui.Text(c, meta).FontSize(12.5).TextColor(pal.textMuted).SingleLine().Ellipsis("…")
+			meta := live(func() string {
+				return fmt.Sprintf("%s #%d · %s · updated %s", it.Repo, issue.Number, authorName(issue.Author), relativeTime(it.updatedAt, time.Now()))
+			})
+			ui.Text(meta).Style(s.FontSize(12.5), s.TextColor(pal.textMuted), s.SingleLine(true), s.Ellipsis("…"))
 		})
-		a.reasonBadges(c, pal, it)
+		on(func() string { return a.ws.inbox.reasonsKey(it) }, func(string) { a.reasonBadges(pal, it) })
 		if issue.Kind == KindPRs {
-			reviewBadge(c, issue.ReviewDecision)
+			reviewBadge(issue.ReviewDecision)
 		}
 	})
 }
@@ -428,10 +460,18 @@ func (in *inboxState) unmuted() int {
 	return n
 }
 
+// place is where the inbox's list is, anew as its filter changes.
+func (in *inboxState) place() *place {
+	if in.list == nil {
+		in.list = newPlace()
+	}
+	return in.list
+}
+
 func (w *Workspace) setInboxFilter(key string) {
 	in := &w.inbox
 	in.filter = either(in.filter == key, "", key)
-	in.list = ui.ListState{}
+	in.list = newPlace()
 }
 
 func (w *Workspace) muteInboxReason(key string, mute bool) {
@@ -462,71 +502,99 @@ func (w *Workspace) loadMuted(saved string) {
 
 // inboxFilterBar offers the reasons to show alone; a reason's menu hides
 // it from the inbox, as review requests to a whole organization.
-func (a *App) inboxFilterBar(c *ui.Context, pal *palette) {
+func (a *App) inboxFilterBar(pal *palette) {
 	in := &a.ws.inbox
-	filters := in.inboxFilters()
-	if len(filters) < 2 && in.filter == "" && len(in.muted) == 0 {
-		return
+	type bar struct {
+		filters  string
+		selected string
+		muted    string
 	}
-	ui.Row(c).Wrap().Gap(6).Padding(12, 18, 4).Shrink(0).Children(func() {
-		a.inboxChip(c, pal, inboxFilter{reason: inboxReason{label: "All"}, count: in.unmuted()}, in.filter == "", false).
-			OnClick(func() { a.ws.setInboxFilter("") })
-		for _, f := range filters {
-			key, muted := f.reason.key, in.muted[f.reason.key]
-			chip := a.inboxChip(c, pal, f, in.filter == key, muted)
-			chip.OnClick(func() { a.ws.setInboxFilter(key) })
-			chip.Tooltip(either(muted, "Hidden from the inbox; right-click to show it", "Show only these; right-click to hide them"))
-			chip.ContextMenu(func(m *ui.Menu) {
-				if m.Item(either(muted, "Show in Inbox", "Hide from Inbox")).Chosen() {
-					a.ws.muteInboxReason(key, !muted)
-				}
-			})
+	on(func() bar {
+		var keys []string
+		for _, f := range in.inboxFilters() {
+			keys = append(keys, f.reason.key+"\x00"+f.reason.label)
 		}
+		return bar{strings.Join(keys, "\x01"), in.filter, a.ws.mutedSetting()}
+	}, func(bar) {
+		filters := in.inboxFilters()
+		if len(filters) < 2 && in.filter == "" && len(in.muted) == 0 {
+			return
+		}
+		ui.Row().Style(s.Wrap(true), s.Gap(6), s.Padding(12, 18, 4), s.NoShrink(true)).Children(func() {
+			all := inboxFilter{reason: inboxReason{label: "All"}}
+			a.inboxChip(pal, all, func() int { return in.unmuted() }, in.filter == "", false).
+				OnClick(func() { a.ws.setInboxFilter("") })
+			for _, f := range filters {
+				key, muted := f.reason.key, in.muted[f.reason.key]
+				count := func() int {
+					for _, g := range in.inboxFilters() {
+						if g.reason.key == key {
+							return g.count
+						}
+					}
+					return 0
+				}
+				a.inboxChip(pal, f, count, in.filter == key, muted).
+					OnClick(func() { a.ws.setInboxFilter(key) }).
+					Tooltip(either(muted, "Hidden from the inbox; right-click to show it", "Show only these; right-click to hide them")).
+					ContextMenu(func(m *ui.Menu) {
+						m.Item(either(muted, "Show in Inbox", "Hide from Inbox")).OnClick(func() { a.ws.muteInboxReason(key, !muted) })
+					})
+			}
+		})
 	})
 }
 
-func (a *App) inboxChip(c *ui.Context, pal *palette, f inboxFilter, selected, muted bool) ui.Element {
-	chip := ui.ButtonBase(c.Key("filter_"+f.reason.key+f.reason.label)).Height(26).Padding(0, 10).Gap(6).Radius(13).AlignItems(ui.Center).
-		Label(f.reason.label)
-	bg, fg := ui.Transparent, either(muted, pal.textFaint, pal.textMuted)
-	switch {
-	case selected:
-		bg, fg = c.Theme().Accent.Alpha(0.14), pal.text
-	case chip.Hovered():
-		bg = pal.rowHover
+func (a *App) inboxChip(pal *palette, f inboxFilter, count func() int, selected, muted bool) ui.Element {
+	fg := either(muted, pal.textFaint, pal.textMuted)
+	look := s.Of(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(pal.divider), s.Hover(s.Background(pal.rowHover)))
+	if selected {
+		fg = pal.text
+		look = s.Of(s.Background(s.Palette.Accent.Alpha(0.14)), s.BorderWidth(1), s.BorderColor(s.Transparent))
 	}
-	chip.Background(chip.AnimateColor("bg", bg, quick)).Border(1, either(selected, ui.Transparent, pal.divider))
+	chip := ui.ButtonBase().Label(f.reason.label).
+		Style(s.Height(26), s.Padding(0, 10), s.Gap(6), s.Radius(13), s.Align(s.Center), look, eased)
 	chip.Children(func() {
 		switch {
 		case muted:
-			ui.Icon(c, iconEyeOff).Size(12, 12).TextColor(fg)
+			ui.Icon(iconEyeOff).Style(s.Width(12), s.Height(12), s.TextColor(fg))
 		case f.reason.team:
-			ui.Icon(c, iconTeam).Size(12, 12).TextColor(fg)
+			ui.Icon(iconTeam).Style(s.Width(12), s.Height(12), s.TextColor(fg))
 		}
-		ui.Text(c, f.reason.label).FontSize(12.5).FontWeight(either(selected, 600, 500)).TextColor(fg).SingleLine()
-		ui.Text(c, strconv.Itoa(f.count)).FontSize(12).TextColor(pal.textFaint).FontFeatures("tnum")
+		ui.Text(f.reason.label).Style(s.FontSize(12.5), s.FontWeight(s.Weight(either(selected, 600, 500))), s.TextColor(fg), s.SingleLine(true))
+		ui.Text(live(func() string { return strconv.Itoa(count()) })).Style(s.FontSize(12), s.TextColor(pal.textFaint), s.FontFeatures("tnum"))
 	})
 	return chip
 }
 
+// reasonsKey is what reasonBadges show of it.
+func (in *inboxState) reasonsKey(it inboxItem) string {
+	section, _ := in.placed(it)
+	key := strconv.Itoa(int(section))
+	for _, r := range in.reasons(it) {
+		key += "\x00" + r.key + "\x01" + r.label + "\x01" + strconv.FormatBool(in.muted[r.key])
+	}
+	return key
+}
+
 // reasonBadges say on a row why the item is there, past its section's
 // title: who the review is asked of, and the other sections it is in.
-func (a *App) reasonBadges(c *ui.Context, pal *palette, it inboxItem) {
+func (a *App) reasonBadges(pal *palette, it inboxItem) {
 	in := &a.ws.inbox
 	section, _ := in.placed(it)
 	for _, r := range in.reasons(it) {
 		if r.section == section && !r.team && r.key != "you" || r.key == "authored" {
 			continue
 		}
-		centeredBadge(c, 20, 7).Radius(10).Gap(4).Border(1, pal.divider).Children(func() {
+		centeredBadge(20, 7).Style(s.Radius(10), s.Gap(4), s.BorderWidth(1), s.BorderColor(pal.divider)).Children(func() {
 			if r.team {
-				ui.Icon(c, iconTeam).Size(11, 11).TextColor(pal.textMuted)
+				ui.Icon(iconTeam).Style(s.Width(11), s.Height(11), s.TextColor(pal.textMuted))
 			}
 			label := r.label
 			if r.key == "you" {
 				label = "Requested from you"
 			}
-			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(either(in.muted[r.key], pal.textFaint, pal.textMuted)).SingleLine()
+			ui.Text(label).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(either(in.muted[r.key], pal.textFaint, pal.textMuted)), s.SingleLine(true))
 		})
 	}
 }

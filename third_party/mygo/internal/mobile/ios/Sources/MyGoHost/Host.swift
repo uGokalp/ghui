@@ -177,16 +177,30 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
     func closeTabs(_ c: CloseTabsCall) { Navigation.shared.closeTabs(c.id) }
     func pushWindow(_ c: PushWindowCall) {
         guard let p = windows[c.parent], let w = windows[c.child] else { return }
-        Navigation.shared.push(w, over: p, title: c.title, animated: c.animated)
+        Navigation.shared.push(w, over: p, title: c.title, animated: c.animated, hideTabs: c.hideTabs)
     }
     func setStack(_ c: SetStackCall) -> SetStackReply {
-        if let w = windows[c.id] { Navigation.shared.setStack(w, titles: c.titles, keys: c.keys) }
+        if let w = windows[c.id] { Navigation.shared.setStack(w, titles: c.titles, keys: c.keys, hideTabs: c.hideTabs) }
         return SetStackReply()
     }
     func stackShown(_ c: StackShownCall) { windows[c.id].map { Navigation.shared.stackShown($0) } }
     func popWindow(_ c: PopWindowCall) {
         guard let w = windows[c.id] else { return }
         Navigation.shared.pop(w, animated: c.animated)
+    }
+    func presentSheet(_ c: PresentSheetCall) {
+        guard let p = windows[c.parent], let w = windows[c.child] else { return }
+        Navigation.shared.presentSheet(w, over: p, detents: c.detents, noGrabber: c.noGrabber,
+                                       noDismiss: c.noDismiss, cornerRadius: c.cornerRadius,
+                                       undimmedUpTo: c.undimmedUpTo, animated: c.animated)
+    }
+    func dismissSheet(_ c: DismissSheetCall) {
+        guard let w = windows[c.id] else { return }
+        Navigation.shared.dismissSheet(w, animated: c.animated)
+    }
+    func setSheetDetent(_ c: SetSheetDetentCall) {
+        guard let w = windows[c.id] else { return }
+        Navigation.shared.setSheetDetent(w, index: c.index, animated: c.animated)
     }
 
     func setBackground(_ c: SetBackgroundCall) { windows[c.id]?.setBackground(UIColor(rgba: c.color)) }

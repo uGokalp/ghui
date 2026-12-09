@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -41,7 +42,7 @@ type App struct {
 	begun           bool
 	closed          bool
 	focusCommentBox bool
-	commentHandle   ui.Handle
+	commentHandle   ui.Element
 	// bg tracks background work, so tests can wait for it.
 	bg sync.WaitGroup
 
@@ -54,11 +55,12 @@ type App struct {
 	searchInput string
 	// searchDue is when the typed search applies, zero when none waits.
 	searchDue    time.Time
+	cancelSearch func()
 	author       string
 	label        string
 	assignee     string
 	milestone    string
-	searchHandle ui.Handle
+	searchHandle ui.Element
 
 	issues       []Issue
 	supplemental []Issue
@@ -76,7 +78,7 @@ type App struct {
 	err          string
 	storageError string
 	updated      string
-	lists        map[string]*issueList
+	lists        map[string]*place
 	stateTab     int
 
 	activeIssue           int
@@ -91,7 +93,7 @@ type App struct {
 	hover                 hoverIntent
 	hoverSeen             int
 	detailError           string
-	detailList            ui.ListState
+	detailList            *place
 	jumpToComments        bool
 
 	diffVisible bool
@@ -102,19 +104,18 @@ type App struct {
 	// with whitespace changes hidden while diffHidesSpace.
 	diffPatches      []editor.FilePatch
 	diffHidesSpace   bool
-	diffList         ui.ListState
+	diffList         *place
 	diffFilter       string
 	diffFocus        string
 	diffViewed       map[string]bool
-	diffFileList     ui.ListState
+	diffFileList     *place
 	diffFor          int
 	checksExpanded   bool
 	diffTreeFollows  int
 	pal              paletteState
 	toast            string
-	services         ui.Services
 	diffClosedDirs   map[string]bool
-	diffFilterHandle ui.Handle
+	diffFilterHandle ui.Element
 	openCounts       map[ItemKind]int
 	diffCollapsed    map[string]bool
 	diffVersion      int
@@ -133,7 +134,7 @@ type App struct {
 	commentOp writeOp
 	// lineDraft is the comment being written on a line of the diff.
 	lineDraft       *lineDraft
-	lineDraftHandle ui.Handle
+	lineDraftHandle ui.Element
 	focusLineDraft  bool
 	lineCommentOp   writeOp
 	// inboxShown shows the account's inbox in place of the tab's list.
@@ -141,12 +142,12 @@ type App struct {
 	// navChoice is the sidebar's item chosen; navShown is the item the tab
 	// shows, which navChoice follows as it changes.
 	navChoice, navShown string
-	navHandle           ui.Handle
+	navHandle           ui.Element
 	// guideShown shows the pull request's guide in place of its files, at
 	// its stop guideStop; guideFiles are the hunks' files it shows.
 	guideShown bool
 	guideStop  int
-	guideList  ui.ListState
+	guideList  *place
 	guideFiles map[string]*diffFile
 
 	// backPages and forwardPages are the tab's history, around lastPage,
@@ -156,7 +157,6 @@ type App struct {
 	pageSeen                bool
 	travelTo                *page
 	swiping                 swipe
-	typingNow               bool
 	// navigated is -1 or 1 as back or forward changes the page, which
 	// slides in from that side.
 	navigated int
@@ -170,7 +170,7 @@ type App struct {
 	cmdRunners      []func()
 	keyScratch      []keyUse
 	inlineIdx       inlineCommentIndex
-	detailScrolls   map[int]ui.ListState
+	detailScrolls   map[int]int
 	// commentKind and commentBody describe the comment being posted.
 	commentKind ItemKind
 	commentBody string
@@ -236,12 +236,13 @@ func newApp(repo Repository, kind ItemKind) *App {
 	a := &App{
 		repo: repo, kind: kind, state: "OPEN", sort: "Newest",
 		author: allAuthors, label: allLabels, assignee: allAssignees, milestone: allMilestones,
-		selected: map[int]bool{}, listCache: map[string]IssuePage{}, lists: map[string]*issueList{},
+		selected: map[int]bool{}, listCache: map[string]IssuePage{}, lists: map[string]*place{},
 		detailCache: map[int]CachedDetail{},
 		diffViewed:  map[string]bool{}, diffClosedDirs: map[string]bool{}, diffCollapsed: map[string]bool{}, openCounts: map[ItemKind]int{},
 		closeOp: newWriteOp(), closePROp: newWriteOp(), mergeOp: newWriteOp(), readyOp: newWriteOp(), commentOp: newWriteOp(), lineCommentOp: newWriteOp(),
 		mergeInfos: map[int]MergeInfo{}, mergeInfoPending: map[int]bool{}, mergeInfoFailed: map[int]bool{},
 		markdownCache: map[string]string{},
+		detailList:    newPlace(), diffList: newPlace(), diffFileList: newPlace(), guideList: newPlace(),
 	}
 	return a
 }
@@ -270,21 +271,14 @@ func (a *App) spawn(fn func()) { a.bg.Go(fn) }
 
 func (a *App) listKey() string { return a.kind.key() + "_" + a.state }
 
-func (a *App) listState() *ui.ListState {
+func (a *App) listState() *place {
 	key := a.repo.lower() + "_" + a.listKey()
-	s := a.lists[key]
-	if s == nil {
-		s = &issueList{row: -1}
-		s.Selected = &s.row
-		a.lists[key] = s
+	p := a.lists[key]
+	if p == nil {
+		p = newPlace()
+		a.lists[key] = p
 	}
-	return &s.ListState
-}
-
-// issueList is a list's place and the row its keys are on.
-type issueList struct {
-	ui.ListState
-	row int
+	return p
 }
 
 // cacheDetail keeps a page for reopening, dropping the least recently
@@ -478,19 +472,22 @@ func (a *App) filtered() bool {
 }
 
 // searchChanged filters after a pause in typing, so each key stays cheap.
-func (a *App) searchChanged(now time.Time) { a.searchDue = now.Add(searchDelay) }
+func (a *App) searchChanged(now time.Time) {
+	a.searchDue = now.Add(searchDelay)
+	if a.cancelSearch != nil {
+		a.cancelSearch()
+	}
+	a.cancelSearch = ui.Current().After(searchDelay, a.applySearchWhenDue)
+}
 
-func (a *App) applySearchWhenDue(c *ui.Context) {
+func (a *App) applySearchWhenDue() {
 	if a.searchDue.IsZero() {
 		return
 	}
-	if rest := a.searchDue.Sub(c.Now()); rest > 0 {
-		c.After(rest)
-		return
-	}
+	a.cancelSearch = nil
 	a.searchDue = time.Time{}
 	a.search = a.searchInput
-	a.listState().ScrollTo(0, ui.Start)
+	a.listState().ScrollTo(0, style.Start)
 }
 
 // visibleIssues are the loaded items the filters keep, remembered until the
@@ -632,9 +629,9 @@ func (a *App) openIssue(number int) {
 		a.detailLoaded = cached.BodyLoaded
 		a.detailCommentsLoaded = cached.CommentsLoaded
 	}
-	a.detailList = ui.ListState{}
-	if s, ok := a.detailScrolls[number]; ok && a.travelTo != nil {
-		a.detailList = s
+	a.detailList = newPlace()
+	if top, ok := a.detailScrolls[number]; ok && a.travelTo != nil {
+		a.detailList.top = top
 	}
 	a.startDetailFetch(false)
 	a.prefetchDiff(a.detail.Issue)
@@ -647,9 +644,9 @@ func (a *App) keepDetailScroll() {
 		return
 	}
 	if a.detailScrolls == nil || len(a.detailScrolls) >= maxHistory {
-		a.detailScrolls = map[int]ui.ListState{}
+		a.detailScrolls = map[int]int{}
 	}
-	a.detailScrolls[a.activeIssue] = a.detailList
+	a.detailScrolls[a.activeIssue], _ = a.detailList.Visible()
 }
 
 func (a *App) closeIssue() {
@@ -908,7 +905,7 @@ func (a *App) openDestination(dest GithubDestination) {
 			a.lookUpReference(dest.Number)
 		}
 	} else {
-		a.listState().ScrollTo(0, ui.Start)
+		a.listState().ScrollTo(0, style.Start)
 	}
 	a.pendingURLDiff = dest.Diff
 	if dest.Diff {

@@ -16,11 +16,11 @@ func TestLongNameScreenshots(t *testing.T) {
 	long := Repository{"some-organization-name", "a-really-long-repository-name-here"}
 	a.changeRepository(long)
 	a.ws.favorites = []Repository{long, {"vlang", "v"}, {"another-long-owner", "another-quite-long-repository"}}
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	savePNG(t, tt, "long_name.png")
 	if r, ok := tt.Find("a-really-long-repository-name-here"); ok {
-		tt.Move(r.X+10, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + 10, Y: r.Y + r.H/2})
 	}
 	tt.Advance(2e9)
 	tt.Frame()

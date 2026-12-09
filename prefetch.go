@@ -31,11 +31,27 @@ func (a *App) startHoverFrame() {
 	a.hoverSeen = 0
 }
 
-// hoverRow tells that the pointer is over the row of number in this frame.
-func (a *App) hoverRow(c *ui.Context, number int) {
-	if rest := a.dwell(number, c.Now()); rest > 0 {
-		c.After(rest)
+// hoverRow follows the pointer onto and off the row of number, loading its
+// item once it rests there long enough.
+func (a *App) hoverRow(number int, in bool) {
+	if !in {
+		if a.hover.number == number {
+			a.hover = hoverIntent{}
+		}
+		return
 	}
+	c := ui.Current()
+	var wait func()
+	wait = func() {
+		if a.hover.number != number {
+			return
+		}
+		if rest := a.dwell(number, c.Now()); rest > 0 {
+			c.After(rest, wait)
+		}
+	}
+	a.hover = hoverIntent{}
+	wait()
 }
 
 // dwell prefetches the item of the row the pointer has rested on long

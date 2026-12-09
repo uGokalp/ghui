@@ -3,8 +3,6 @@ package main
 import (
 	"os"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestNewerVersion(t *testing.T) {
@@ -69,7 +67,7 @@ func TestUpdateBannerShowsInTheSidebar(t *testing.T) {
 	withAppVersion(t, "0.1.0")
 	(&fakeGH{responses: map[string]string{"graphql": `{"data":{}}`}}).install(t)
 	a, _ := testApp(t, KindPRs)
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	if tt.HasText("Update") {
 		t.Fatal("an update shows before one is found")

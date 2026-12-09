@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,6 +33,9 @@ type Workspace struct {
 	// tabFocus gives the focus to the tab shown, as each tab builds its own
 	// strip and the strip left had it.
 	tabFocus bool
+	// strip is the tab strip shown, and clearFocus takes the focus from it.
+	strip      ui.Element
+	clearFocus func()
 
 	keys      keymap
 	keySaves  orderedSave
@@ -144,6 +148,11 @@ func (w *Workspace) activate(i int) {
 		return
 	}
 	a := w.tabs[i]
+	if !w.tabFocus && w.strip.FocusWithin() {
+		// The strip made for the tab shown would keep the focus in place,
+		// on another tab, and the arrows with it.
+		w.clearFocus()
+	}
 	w.active = i
 	a.begin()
 	w.rememberRepository(a.repo)
@@ -235,18 +244,32 @@ func (w *Workspace) post(fn func()) {
 	}
 }
 
-func (w *Workspace) view(c *ui.Context) {
-	ui.Themed(c, githubTheme(c)).Fill().AlignItems(ui.Stretch).Children(func() {
-		a := w.current()
-		if a == nil {
-			w.welcomeView(c)
-			return
-		}
-		// Each tab's elements are its own, so one tab's fields and animations
-		// do not carry into another's.
-		ui.Column(c.Key(a.id)).Fill().AlignItems(ui.Stretch).Children(func() { a.view(c) })
+func (w *Workspace) view() {
+	c := ui.Current()
+	followHandlers()
+	ui.Effect(func() {
+		track()
+		w.savePreferences()
 	})
-	w.savePreferences()
+	ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) {
+		ui.Themed(githubTheme()).Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			// Each tab's elements are its own, so one tab's fields and
+			// animations do not carry into another's.
+			on(func() int {
+				if a := w.current(); a != nil {
+					return a.id
+				}
+				return 0
+			}, func(int) {
+				a := w.current()
+				if a == nil {
+					w.welcomeView()
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(a.view)
+			})
+		})
+	})
 }
 
 // save keeps the tabs for the next launch.
@@ -282,22 +305,46 @@ func (w *Workspace) toggleFavorite(repo Repository) {
 // window where no tab is. It paints over the card, so the tab shown joins
 // the card as a browser's does. It is a tab list: the arrows, Home and End
 // choose among the tabs while one has the focus.
-func (a *App) tabStrip(c *ui.Context, pal *palette) {
+func (a *App) tabStrip(pal *palette) {
 	w := a.ws
-	ui.Row(c).Height(headerH+cardGap).Shrink(0).Padding(0, 0, 0, cardRadius+tabFlare).AlignItems(ui.End).ZIndex(1).DragWindow().Children(func() {
-		tabs := ui.TabsBase(c, &w.active, len(w.tabs))
-		focused := tabs.List.FocusWithin()
-		tabs.List.Shrink(1).MinWidth(0).Label("Repositories").OnChange(func() {
-			w.tabFocus = focused
-			w.activate(w.active)
-		}).Children(func() {
-			lit := false
-			for i, t := range w.tabs {
-				lit = a.tab(c, pal, tabs, i, t, lit)
+	ui.Row().Style(s.Height(headerH+cardGap), s.NoShrink(true), s.Padding(0, 0, 0, cardRadius+tabFlare), s.Align(s.End), s.ZIndex(1)).DragWindow().Children(func() {
+		on(func() string {
+			var b strings.Builder
+			for _, t := range w.tabs {
+				b.WriteString(itoa(t.id) + ",")
 			}
+			return b.String()
+		}, func(string) {
+			chosen := ui.NewSignal(w.active)
+			ui.Watch(live(func() int { return w.active }), func(v, _ int) { chosen.Set(v) })
+			tabs := ui.TabsBase(chosen)
+			w.strip, w.clearFocus = tabs.List, ui.Current().ClearFocus
+			// A tab chosen by the keys keeps them in the strip; one clicked
+			// leaves them where they were.
+			clicked := false
+			ui.Watch(chosen.Get, func(v, _ int) {
+				if v != w.active {
+					act(func() {
+						w.tabFocus = !clicked && tabs.List.FocusWithin()
+						w.activate(v)
+					})
+				}
+				clicked = false
+			})
+			press := func() { clicked = true }
+			tabs.List.Label("Repositories").Style(s.Shrink(1), s.MinWidth(0)).Children(func() {
+				hovered := make([]*ui.Signal[bool], len(w.tabs))
+				for i := range hovered {
+					hovered[i] = ui.NewSignal(false)
+				}
+				lit := func(i int) bool { return w.tabs[i] == a || hovered[i].Get() }
+				for i, t := range w.tabs {
+					a.tab(pal, tabs, i, t, hovered[i], func() bool { return lit(i) }, func() bool { return i == 0 || lit(i) || lit(i-1) }, press)
+				}
+			})
 		})
-		ui.Row(c).Height(tabH).Padding(0, 0, 0, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			iconButton(c, iconPlus, "New tab"+a.hint("tab.new")).Shrink(0).OnClick(w.newTab)
+		ui.Row().Style(s.Height(tabH), s.Padding(0, 0, 0, 4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			iconButton(iconPlus, live(func() string { return "New tab" + a.hint("tab.new") })).Style(s.NoShrink(true)).OnClick(w.newTab)
 		})
 	})
 }
@@ -309,74 +356,77 @@ const (
 	tabFlare = 8
 )
 
-// tab is one tab of the strip, lit when shown or hovered; it reports
-// whether it is lit, for the separator before the next to hide by it.
-func (a *App) tab(c *ui.Context, pal *palette, tabs ui.TabsParts, i int, t *App, afterLit bool) bool {
+// tab is one tab of the strip, lit when shown or hovered, with no
+// separator before it beside a lit one.
+func (a *App) tab(pal *palette, tabs *ui.TabsParts, i int, t *App, hovered *ui.Signal[bool], lit, unseparated func() bool, press func()) {
 	w := a.ws
 	on := t == a
-	c.Key(t.id)
-	row := tabs.Tab(i).Height(tabH).Width(240).Shrink(1).MinWidth(112).Gap(2).Padding(0, tabFlare+4, 0, tabFlare).AlignItems(ui.Center).
-		FocusRing(false).KeepFocus().Label(t.repo.String()).Tooltip(t.repo.String())
+	row := tabs.Tab().Key(t.id).Label(t.repo.String()).Tooltip(t.repo.String()).FocusRing(false).KeepFocus().
+		Style(s.Height(tabH), s.Width(240), s.Shrink(1), s.MinWidth(112), s.Gap(2), s.Padding(0, tabFlare+4, 0, tabFlare), s.Align(s.Center)).
+		OnHover(func(in bool) { hovered.Set(in) }).
+		OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress {
+				press()
+			}
+		})
 	if on && w.tabFocus {
-		row.Focus()
+		row.AutoFocus()
 		w.tabFocus = false
 	}
-	hovered := row.Hovered()
-	lit := on || hovered
-	hover := row.AnimateTo("hover", either(hovered && !on, float32(1), 0), quick)
-	separator := either(i == 0 || lit || afterLit, float32(0), 1)
-	focused := row.FocusVisible()
+	hover := ui.AnimateTo(func() float32 { return either(hovered.Get() && !on, float32(1), 0) }, quick)
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		if separator > 0 {
+		if !unseparated() {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-18)/2, W: 1, H: 18}, pal.textFaint.Alpha(0.35), 0)
 		}
-		if hover > 0 {
-			p.Fill(tabInside(r), ui.Transparent.Mix(pal.rowHover, hover), 8)
+		if h := hover.Peek(); h > 0 {
+			p.Fill(tabInside(r), s.Transparent.Mix(pal.rowHover, h), 8)
 		}
 		if on {
 			p.FillPath(tabShape(r, true), pal.card)
 			if pal.dark {
 				p.StrokePath(tabShape(r, false), 1, pal.text.Alpha(0.1))
 			} else {
-				p.StrokePath(tabShape(r, false), 0.5, ui.RGBA(0, 0, 0, 0.106))
+				p.StrokePath(tabShape(r, false), 0.5, s.RGBA(0, 0, 0, 0.106))
 			}
 		}
 	})
 	row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if focused {
-			p.FocusRing(tabInside(r), [4]float32{8, 8, 8, 8})
+		if row.FocusVisible() {
+			p.FocusRing(tabInside(r), 8)
 		}
+	})
+	ui.Effect(func() {
+		unseparated()
+		hover.Get()
+		row.FocusVisible()
+		row.Repaint()
 	})
 	row.ContextMenu(func(m *ui.Menu) {
 		a.repositoryMenu(m, t.repo)
 		if len(w.tabs) > 1 {
 			m.Separator()
-			if m.Item("Close Tab").Chosen() {
-				w.close(i)
-			}
-			if m.Item("Close Other Tabs").Chosen() {
-				w.closeOthers(i)
-			}
+			m.Item("Close Tab").OnClick(func() { w.close(i) })
+			m.Item("Close Other Tabs").OnClick(func() { w.closeOthers(i) })
 		}
 	})
 	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Height(tabH).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			icon, color := iconRepo, pal.textFaint
-			if w.isFavorite(t.repo) {
-				icon, color = iconStarFilled, pal.attention
-			}
-			ui.Icon(c, icon).Size(13, 13).TextColor(color).Shrink(0)
-			name := ui.Text(c, w.shortLabel(t.repo, w.tabRepos())).FontSize(12.5).FontWeight(600).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
-			name.TextColor(either(on, pal.text, pal.textMuted))
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(tabH), s.Padding(0, 4, 0, 10), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.DynamicOn(live(func() bool { return w.isFavorite(t.repo) }), func(favorite bool) {
+				icon, color := iconRepo, pal.textFaint
+				if favorite {
+					icon, color = iconStarFilled, pal.attention
+				}
+				ui.Icon(icon).Style(s.Width(13), s.Height(13), s.TextColor(color), s.NoShrink(true))
+			})
+			ui.Text(live(func() string { return w.shortLabel(t.repo, w.tabRepos()) })).
+				Style(s.FontSize(12.5), s.FontWeight(600), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.TextColor(either(on, pal.text, pal.textMuted))).TruncateMiddle()
 		})
-		closeTab := ui.ButtonBase(c).Size(20, 20).Radius(10).Center().Shrink(0).Label("Close tab").Tooltip("Close tab" + a.hint("tab.close"))
-		closeTab.Background(closeTab.AnimateColor("bg", either(closeTab.Hovered(), pal.rowHover, ui.Transparent), quick))
-		closeTab.TextColor(pal.textMuted).OnClick(func() { w.close(i) }).Children(func() { ui.Icon(c, iconX).Size(12, 12) })
-		if len(w.tabs) == 1 || !lit {
-			closeTab.Invisible()
-		}
+		ui.ButtonBase().Hidden(live(func() bool { return len(w.tabs) == 1 })).PassThrough(live(func() bool { return !lit() })).Label("Close tab").Tooltip(live(func() string { return "Close tab" + a.hint("tab.close") })).OnClick(func() { w.close(i) }).
+			Style(s.Width(20), s.Height(20), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.TextColor(pal.textMuted), s.Background(s.Transparent), s.Hover(s.Background(pal.rowHover)), eased,
+				s.Invisible(live(func() bool { return !lit() }))).
+			Children(func() { ui.Icon(iconX).Style(s.Width(12), s.Height(12)) })
 	})
-	return lit
 }
 
 // tabInside is where a tab's hover and focus show: the tab less its feet.

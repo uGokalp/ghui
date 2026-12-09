@@ -1,6 +1,9 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 type buttonStyle int
 
@@ -12,53 +15,52 @@ const (
 
 // button is the app's push button, after kero's: a raised face of the
 // control's color, the primary one green as GitHub's, a dangerous one's
-// label red until hovered. disabled is known before the face is chosen.
-func button(c *ui.Context, label string, style buttonStyle, disabled bool) ui.Element {
-	pal := paletteFor(c)
-	b := ui.ButtonBase(c).Height(30).Padding(0, 14).Gap(6).Radius(8).AlignItems(ui.Center).Label(label).Disabled(disabled).FontSize(13)
-	face, text := ui.Hex("#ffffff"), pal.text
-	hover := ui.Hex("#f6f6f8")
+// label red until hovered. disabled, when given, is followed.
+func button[L ui.StringValue](label L, style buttonStyle, disabled func() bool) ui.Element {
+	pal := paletteFor()
+	face, text := s.Hex("#ffffff"), pal.text
+	hover := s.Hex("#f6f6f8")
 	if pal.dark {
-		face, hover = ui.Hex("#3a3a41"), ui.Hex("#45454d")
+		face, hover = s.Hex("#3a3a41"), s.Hex("#45454d")
 	}
+	hoverText := text
 	switch style {
 	case primaryButton:
-		face, hover, text = ui.Hex("#1f883d"), ui.Hex("#1a7f37"), ui.Hex("#ffffff")
+		face, hover, text, hoverText = s.Hex("#1f883d"), s.Hex("#1a7f37"), s.Hex("#ffffff"), s.Hex("#ffffff")
 		if pal.dark {
-			face, hover = ui.Hex("#238636"), ui.Hex("#2ea043")
+			face, hover = s.Hex("#238636"), s.Hex("#2ea043")
 		}
 	case dangerButton:
-		text = legible(ui.Hex("#d1242f"), pal.dark)
+		text = legible(s.Hex("#d1242f"), pal.dark)
+		hoverText = s.Hex("#ffffff")
 	}
-	bg := face
-	switch {
-	case disabled:
-		b.Opacity(0.5)
-	case b.Pressed():
-		bg = hover.Alpha(0.85)
-	case b.Hovered():
-		bg = hover
-		if style == dangerButton {
-			bg, text = ui.Hex("#d1242f"), ui.Hex("#ffffff")
-		}
+	hoverFace := hover
+	if style == dangerButton {
+		hoverFace = s.Hex("#d1242f")
 	}
-	b.Background(b.AnimateColor("bg", bg, quick))
-	b.TextColor(b.AnimateColor("fg", text, quick))
+	edge := s.Of(s.BorderWidth(0.0), s.Shadow(s.BoxShadow{Y: 0.5, Blur: 1.5, Color: s.RGBA(0, 0, 0, 0.14)}, s.BoxShadow{Spread: 0.5, Color: s.RGBA(0, 0, 0, 0.06)}))
 	if pal.dark {
-		b.Border(1, ui.RGBA(255, 255, 255, 0.08)).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.3))
-	} else {
-		b.Shadow(0, 0.5, 1.5, 0, ui.RGBA(0, 0, 0, 0.14)).Shadow(0, 0, 0, 0.5, ui.RGBA(0, 0, 0, 0.06))
+		edge = s.Of(s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.08)), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.3)}))
 	}
-	b.Children(func() { ui.Text(c, label).FontWeight(600).SingleLine() })
+	b := ui.ButtonBase().Label(label)
+	if disabled != nil {
+		b = b.Disabled(live(disabled))
+	}
+	b = b.Style(s.Height(30), s.Padding(0, 14), s.Gap(6), s.Radius(8), s.Align(s.Center), s.FontSize(13),
+		s.Background(face), s.TextColor(text), edge,
+		s.Hover(s.Background(hoverFace), s.TextColor(hoverText)),
+		s.Pressed(s.Background(hover.Alpha(0.85))),
+		s.Disabled(s.Opacity(0.5), s.Background(face), s.TextColor(text)),
+		eased)
+	b.Children(func() { ui.Text(label).Style(s.FontWeight(600), s.SingleLine(true)) })
 	return b
 }
 
 // passedBadge says the review bot found no issues, tinted as a label.
-func passedBadge(c *ui.Context, text string) ui.Element {
-	pal := paletteFor(c)
-	return ui.Row(c).Height(24).Padding(0, 9).Gap(5).Radius(12).AlignItems(ui.Center).Shrink(0).
-		Background(pal.addText.Alpha(0.13)).Border(1, pal.addText.Alpha(0.3)).Children(func() {
-		ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.addText)
-		ui.Text(c, text).FontSize(12).FontWeight(600).TextColor(pal.addText).SingleLine()
+func passedBadge(text string) ui.Element {
+	pal := paletteFor()
+	return ui.Row().Style(s.Height(24), s.Padding(0, 9), s.Gap(5), s.Radius(12), s.Align(s.Center), s.NoShrink(true), s.Background(pal.addText.Alpha(0.13)), s.BorderWidth(1), s.BorderColor(pal.addText.Alpha(0.3))).Children(func() {
+		ui.Icon(iconCheck).Style(s.Width(12), s.Height(12), s.TextColor(pal.addText))
+		ui.Text(text).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(pal.addText), s.SingleLine(true))
 	})
 }

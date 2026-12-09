@@ -6,11 +6,12 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type labelPaletteEntry struct {
-	bg, border, text ui.Color
+	bg, border, text s.Color
 }
 
 var labelColorCache = [2]map[string]labelPaletteEntry{{}, {}}
@@ -18,8 +19,8 @@ var labelColorCache = [2]map[string]labelPaletteEntry{{}, {}}
 // labelPill draws a label as GitHub does in the dark and on its new
 // light theme: a tint of the label's color, an edge of it, and its color
 // made legible for text, rather than a solid fill of any color.
-func labelPill(c *ui.Context, l Label) ui.Element {
-	pal := paletteFor(c)
+func labelPill(l Label) ui.Element {
+	pal := paletteFor()
 	idx := 0
 	if pal.dark {
 		idx = 1
@@ -33,23 +34,23 @@ func labelPill(c *ui.Context, l Label) ui.Element {
 		}
 		labelColorCache[idx][l.Color] = entry
 	}
-	return centeredBadge(c, 20, 7).Radius(10).Background(entry.bg).Border(1, entry.border).Children(func() {
-		ui.Text(c, l.Name).FontSize(11.5).FontWeight(600).TextColor(entry.text).SingleLine()
+	return centeredBadge(20, 7).Style(s.Radius(10), s.Background(entry.bg), s.BorderWidth(1), s.BorderColor(entry.border)).Children(func() {
+		ui.Text(l.Name).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(entry.text), s.SingleLine(true))
 	})
 }
 
 // centeredBadge is a pill of a fixed height whose text centers in it; a
 // text given the height itself sits at its top.
-func centeredBadge(c *ui.Context, height, padding float32) ui.Element {
-	return ui.Row(c).Height(height).Padding(0, padding).AlignItems(ui.Center).Shrink(0)
+func centeredBadge(height, padding float32) ui.Element {
+	return ui.Row().Style(s.Height(height), s.Padding(0, padding), s.Align(s.Center), s.NoShrink(true))
 }
 
 // legible moves a color toward white in the dark, or black in the light,
 // until text in it reads on the card.
-func legible(col ui.Color, dark bool) ui.Color {
-	toward := ui.RGB(0, 0, 0)
+func legible(col s.Color, dark bool) s.Color {
+	toward := s.RGB(0, 0, 0)
 	if dark {
-		toward = ui.RGB(255, 255, 255)
+		toward = s.RGB(255, 255, 255)
 	}
 	for i := 0; i < 10; i++ {
 		l := luminance(col)
@@ -61,13 +62,13 @@ func legible(col ui.Color, dark bool) ui.Color {
 	return col
 }
 
-func luminance(c ui.Color) float32 {
+func luminance(c s.Color) float32 {
 	return (0.2126*float32(c.R) + 0.7152*float32(c.G) + 0.0722*float32(c.B)) / 255
 }
 
-func mix(a, b ui.Color, t float32) ui.Color {
+func mix(a, b s.Color, t float32) s.Color {
 	at := func(x, y uint8) uint8 { return uint8(float32(x) + (float32(y)-float32(x))*t + 0.5) }
-	return ui.RGB(at(a.R, b.R), at(a.G, b.G), at(a.B, b.B))
+	return s.RGB(at(a.R, b.R), at(a.G, b.G), at(a.B, b.B))
 }
 
 var associations = map[string]string{
@@ -77,29 +78,29 @@ var associations = map[string]string{
 
 // associationBadge says who the author is to the repository, as GitHub's
 // rows do: Member, Contributor and so on.
-func associationBadge(c *ui.Context, association string) {
+func associationBadge(association string) {
 	name := associations[association]
 	if name == "" {
 		return
 	}
-	outlineBadge(c, name)
+	outlineBadge(name)
 }
 
 // outlineBadge is a word in an outlined pill, as GitHub marks a bot or a
 // member beside their name.
-func outlineBadge(c *ui.Context, name string) {
-	pal := paletteFor(c)
-	centeredBadge(c, 17, 6).Radius(9).Border(1, pal.textFaint.Alpha(0.5)).Children(func() {
-		ui.Text(c, name).FontSize(10.5).FontWeight(500).TextColor(pal.textMuted).SingleLine()
+func outlineBadge(name string) {
+	pal := paletteFor()
+	centeredBadge(17, 6).Style(s.Radius(9), s.BorderWidth(1), s.BorderColor(pal.textFaint.Alpha(0.5))).Children(func() {
+		ui.Text(name).Style(s.FontSize(10.5), s.FontWeight(500), s.TextColor(pal.textMuted), s.SingleLine(true))
 	})
 }
 
 // reviewBadge is the review's verdict, when there is one.
-func reviewBadge(c *ui.Context, decision string) {
-	pal := paletteFor(c)
+func reviewBadge(decision string) {
+	pal := paletteFor()
 	var svg *ui.SVG
 	var label string
-	var color ui.Color
+	var color s.Color
 	switch decision {
 	case "APPROVED":
 		svg, label, color = iconCheck, "Approved", pal.addText
@@ -110,13 +111,13 @@ func reviewBadge(c *ui.Context, decision string) {
 	default:
 		return
 	}
-	ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Icon(c, svg).Size(11, 11).TextColor(color)
-		ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(color).SingleLine()
+	ui.Row().Style(s.Gap(3), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Icon(svg).Style(s.Width(11), s.Height(11), s.TextColor(color))
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(color), s.SingleLine(true))
 	})
 }
 
-func ciStyle(pal *palette, state string) (*ui.SVG, ui.Color, string) {
+func ciStyle(pal *palette, state string) (*ui.SVG, s.Color, string) {
 	switch state {
 	case "SUCCESS":
 		return iconCheck, pal.addText, "passed"
@@ -129,17 +130,17 @@ func ciStyle(pal *palette, state string) (*ui.SVG, ui.Color, string) {
 	case "NEUTRAL":
 		return iconSkipped, pal.textMuted, "skipped"
 	}
-	return nil, ui.Transparent, ""
+	return nil, s.Transparent, ""
 }
 
 // ciIcon is the state of a pull request's checks, by its title, as on
 // GitHub: a check, a cross or a dot.
-func ciIcon(c *ui.Context, state string) {
-	svg, color, word := ciStyle(paletteFor(c), state)
+func ciIcon(state string) {
+	svg, color, word := ciStyle(paletteFor(), state)
 	if svg == nil {
 		return
 	}
-	ui.Icon(c, svg).Size(13, 13).TextColor(color).Shrink(0).Tooltip("Checks " + word)
+	ui.Icon(svg).Style(s.Width(13), s.Height(13), s.TextColor(color), s.NoShrink(true)).Tooltip("Checks " + word)
 }
 
 func compareChecks(a, b Check) int { return checkRank(a.State) - checkRank(b.State) }
@@ -172,11 +173,19 @@ func checksSummary(checks []Check) string {
 	return strings.Join(parts, ", ")
 }
 
+// hoverFill is a quiet control's fill: none, and fill as the pointer is
+// over it, eased in and out.
+func hoverFill(fill s.Color) s.Attr {
+	return s.Of(s.Background(s.Transparent), s.Hover(s.Background(fill)), eased)
+}
+
 // branchLine is what a pull request merges, beside its state, as GitHub's
 // header says it: who wants to merge which branch into which.
-func (a *App) branchLine(c *ui.Context, issue Issue, now time.Time) {
-	pal := paletteFor(c)
-	muted := func(text string) { ui.Text(c, text).FontSize(14).TextColor(pal.textMuted).SingleLine() }
+func (a *App) branchLine(issue Issue) {
+	pal := paletteFor()
+	muted := func(text string) {
+		ui.Text(text).Style(s.FontSize(14), s.TextColor(pal.textMuted), s.SingleLine(true))
+	}
 	who, verb := authorName(issue.Author), " wants to merge into"
 	if issue.State == "MERGED" {
 		verb = " merged into"
@@ -184,45 +193,50 @@ func (a *App) branchLine(c *ui.Context, issue Issue, now time.Time) {
 			who = issue.MergedBy
 		}
 	}
-	ui.Row(c).Gap(5).Wrap().AlignItems(ui.Center).Margin(0, 0, 0, 2).Children(func() {
-		ui.Text(c, who).FontSize(14).FontWeight(600).SingleLine()
+	ui.Row().Style(s.Gap(5), s.Wrap(true), s.Align(s.Center), s.Margin(0, 0, 0, 2)).Children(func() {
+		ui.Text(who).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
 		muted(verb)
-		a.branchChip(c.Key("base"), issue.BaseRef)
+		a.branchChip(issue.BaseRef)
 		muted("from")
-		a.branchChip(c.Key("head"), issue.HeadRef)
+		a.branchChip(issue.HeadRef)
 		head := issue.HeadRef
-		copyHead := ui.ButtonBase(c.Key("copy_head")).Size(24, 24).Radius(5).Center().Label("Copy branch name").Tooltip("Copy " + head)
-		copyHead.Background(copyHead.AnimateColor("bg", either(copyHead.Hovered(), pal.rowHover, ui.Transparent), quick))
-		copyHead.OnClick(func() { a.copyText(head) }).Children(func() { ui.Icon(c, iconCopy).Size(13, 13).TextColor(pal.textMuted) })
+		ui.ButtonBase().Label("Copy branch name").Tooltip("Copy "+head).
+			Style(s.Width(24), s.Height(24), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), hoverFill(pal.rowHover)).
+			OnClick(func() { a.copyText(head) }).Children(func() {
+			ui.Icon(iconCopy).Style(s.Width(13), s.Height(13), s.TextColor(pal.textMuted))
+		})
 		if issue.State == "MERGED" && issue.MergedAt != "" {
-			ui.Text(c, relativeTime(issue.MergedAt, now)).FontSize(14).TextColor(pal.textMuted).SingleLine().Tooltip("Merged at " + formatTimestamp(issue.MergedAt))
+			mergedAt := issue.MergedAt
+			ui.Text(live(func() string { return relativeTime(mergedAt, time.Now()) })).
+				Style(s.FontSize(14), s.TextColor(pal.textMuted), s.SingleLine(true)).Tooltip("Merged at " + formatTimestamp(mergedAt))
 		}
 		muted("·")
 		muted(plural(issue.ChangedFiles, "file"))
-		lineCounts(c, issue.Additions, issue.Deletions, 13.5)
+		lineCounts(issue.Additions, issue.Deletions, 13.5)
 		if marker := a.chatgptReviewMarker(issue); marker != "" {
 			muted(marker)
 		}
-		review := ui.ButtonBase(c.Key("review")).Height(24).Padding(0, 6).Radius(5).Label("Review changes").Tooltip("Show the files changed")
-		review.Background(review.AnimateColor("bg", either(review.Hovered(), c.Theme().Accent.Alpha(0.1), ui.Transparent), quick))
-		review.OnClick(a.showDiff).Children(func() {
-			ui.Text(c, "Review changes →").FontSize(13.5).FontWeight(600).TextColor(c.Theme().Accent)
+		ui.ButtonBase().Label("Review changes").Tooltip("Show the files changed").
+			Style(s.Height(24), s.Padding(0, 6), s.Radius(5), hoverFill(s.Palette.Accent.Alpha(0.1))).
+			OnClick(a.showDiff).Children(func() {
+			ui.Text("Review changes →").Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(s.Palette.Accent))
 		})
 	})
 }
 
 // mergeSection is one row of the merge box: a state in a tinted circle,
-// what it says, and what it offers on its right.
-func mergeSection(c *ui.Context, svg *ui.SVG, color ui.Color, title, detail string, trailing func()) {
-	pal := paletteFor(c)
-	ui.Row(c).Padding(14, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(32, 32).Radius(16).Center().Shrink(0).Background(color.Alpha(0.16)).Children(func() {
-			ui.Icon(c, svg).Size(16, 16).TextColor(color)
+// what it says, and what it offers on its right. detail is a string, or a
+// function of one to follow.
+func mergeSection[D ui.StringValue](svg *ui.SVG, color s.Color, title string, detail D, trailing func()) {
+	pal := paletteFor()
+	ui.Row().Style(s.Padding(14, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(32), s.Height(32), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(color.Alpha(0.16))).Children(func() {
+			ui.Icon(svg).Style(s.Width(16), s.Height(16), s.TextColor(color))
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(14.5).FontWeight(650)
-			if detail != "" {
-				ui.Text(c, detail).FontSize(13.5).TextColor(pal.textMuted)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(14.5), s.FontWeight(650))
+			if text, ok := any(detail).(string); !ok || text != "" {
+				ui.Text(detail).Style(s.FontSize(13.5), s.TextColor(pal.textMuted))
 			}
 		})
 		if trailing != nil {
@@ -233,39 +247,40 @@ func mergeSection(c *ui.Context, svg *ui.SVG, color ui.Color, title, detail stri
 
 // mergeBox is GitHub's box under a pull request's conversation: the
 // review, the checks, whether the branch merges, and the merge button.
-func (a *App) mergeBox(c *ui.Context, now time.Time) {
-	issue := a.detail.Issue
-	pal := paletteFor(c)
+func (a *App) mergeBox(issue Issue, checksExpanded bool) {
+	pal := paletteFor()
 	edge := pal.text.Alpha(0.12)
 	var sections []func()
 	if issue.State == "MERGED" {
-		detail := "The changes are in " + issue.BaseRef + "."
-		if issue.MergedAt != "" {
-			detail = fmt.Sprintf("Merged into %s %s.", issue.BaseRef, relativeTime(issue.MergedAt, now))
-		}
 		sections = append(sections, func() {
-			mergeSection(c, iconPRMerged, purple, "Pull request successfully merged and closed", detail, nil)
+			if issue.MergedAt == "" {
+				mergeSection(iconPRMerged, purple, "Pull request successfully merged and closed", "The changes are in "+issue.BaseRef+".", nil)
+				return
+			}
+			mergeSection(iconPRMerged, purple, "Pull request successfully merged and closed", live(func() string {
+				return fmt.Sprintf("Merged into %s %s.", issue.BaseRef, relativeTime(issue.MergedAt, time.Now()))
+			}), nil)
 		})
 	} else if issue.State == "CLOSED" {
 		sections = append(sections, func() {
-			mergeSection(c, iconPRClosed, states.closed, "Closed with unmerged commits", "This pull request is closed.", nil)
+			mergeSection(iconPRClosed, states.closed, "Closed with unmerged commits", "This pull request is closed.", nil)
 		})
 	} else {
 		if svg, color, title, detail := reviewState(pal, issue.ReviewDecision); svg != nil {
-			sections = append(sections, func() { mergeSection(c, svg, color, title, detail, nil) })
+			sections = append(sections, func() { mergeSection(svg, color, title, detail, nil) })
 		}
 		if len(issue.Checks) > 0 {
-			sections = append(sections, func() { a.checksSection(c, issue) })
+			sections = append(sections, func() { a.checksSection(issue, checksExpanded) })
 		}
 		sections = append(sections, func() {
 			svg, color, title, detail := mergeability(pal, issue)
-			mergeSection(c, svg, color, title, detail, nil)
-		}, func() { a.mergeActions(c, issue) })
+			mergeSection(svg, color, title, detail, nil)
+		}, func() { a.mergeActions(issue) })
 	}
-	ui.Column(c.Key("merge_box")).Radius(8).Border(1, edge).Clip().Margin(4, 0, 0, 0).Children(func() {
+	ui.Column().Style(s.Radius(8), s.BorderWidth(1), s.BorderColor(edge), s.Overflow(s.Clip), s.Margin(4, 0, 0, 0)).Children(func() {
 		for k, section := range sections {
 			if k > 0 {
-				ui.Box(c).Height(1).FillWidth().Background(edge)
+				ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(edge))
 			}
 			section()
 		}
@@ -274,13 +289,19 @@ func (a *App) mergeBox(c *ui.Context, now time.Time) {
 		op     *writeOp
 		prefix string
 	}{{&a.readyOp, "Pull request could not be marked ready: "}, {&a.mergeOp, "Squash merge failed: "}} {
-		if err := e.op.errors[a.activeIssue]; a.kind == KindPRs && err != "" {
-			notice(c, e.prefix+err)
+		failure := func() string {
+			if a.kind != KindPRs {
+				return ""
+			}
+			return e.op.errors[a.activeIssue]
 		}
+		when(func() bool { return failure() != "" }, func() {
+			notice(live(func() string { return e.prefix + failure() }))
+		})
 	}
 }
 
-func reviewState(pal *palette, decision string) (*ui.SVG, ui.Color, string, string) {
+func reviewState(pal *palette, decision string) (*ui.SVG, s.Color, string, string) {
 	switch decision {
 	case "APPROVED":
 		return iconCheck, pal.addText, "Changes approved", "This pull request has an approving review."
@@ -289,10 +310,10 @@ func reviewState(pal *palette, decision string) (*ui.SVG, ui.Color, string, stri
 	case "REVIEW_REQUIRED":
 		return iconEye, pal.attention, "Review required", "At least one approving review is required to merge."
 	}
-	return nil, ui.Transparent, "", ""
+	return nil, s.Transparent, "", ""
 }
 
-func mergeability(pal *palette, issue Issue) (*ui.SVG, ui.Color, string, string) {
+func mergeability(pal *palette, issue Issue) (*ui.SVG, s.Color, string, string) {
 	switch {
 	case issue.hasMergeConflicts():
 		return iconAlert, pal.delText, "This branch has conflicts that must be resolved", "Resolve them and refresh before squash merging."
@@ -304,43 +325,37 @@ func mergeability(pal *palette, issue Issue) (*ui.SVG, ui.Color, string, string)
 	return iconPending, pal.textMuted, "Checking whether this merges", "GitHub has not yet said whether the branch merges cleanly."
 }
 
-func (a *App) mergeActions(c *ui.Context, issue Issue) {
-	pal := paletteFor(c)
-	ui.Row(c).Padding(12, 16).Gap(12).Wrap().AlignItems(ui.Center).Background(pal.chip).Children(func() {
+func (a *App) mergeActions(issue Issue) {
+	pal := paletteFor()
+	ui.Row().Style(s.Padding(12, 16), s.Gap(12), s.Wrap(true), s.Align(s.Center), s.Background(pal.chip)).Children(func() {
 		if issue.IsDraft {
-			label := "Ready for review"
-			if a.markingReady() {
-				label = "Marking ready…"
-			}
-			button(c.Key("ready"), label, primaryButton, !a.canMarkReady()).
+			label := live(func() string { return either(a.markingReady(), "Marking ready…", "Ready for review") })
+			button(label, primaryButton, func() bool { return !a.canMarkReady() }).
 				Tooltip("Mark this draft pull request ready for review on GitHub.").
 				Label(fmt.Sprintf("Mark pull request #%d ready for review", issue.Number)).OnClick(a.startMarkReady)
 		} else {
-			label := "Squash and merge"
-			if a.merging() {
-				label = "Merging…"
-			}
+			label := live(func() string { return either(a.merging(), "Merging…", "Squash and merge") })
 			tip := "Squash this pull request into " + issue.BaseRef + "."
 			if issue.hasMergeConflicts() {
 				tip = "Resolve merge conflicts and refresh before squash merging."
 			}
-			button(c.Key("squash"), label, primaryButton, !a.canSquashMerge()).Tooltip(tip).
+			button(label, primaryButton, func() bool { return !a.canSquashMerge() }).Tooltip(tip).
 				Label(fmt.Sprintf("Squash merge pull request #%d", issue.Number)).OnClick(a.squashMergeCurrent)
 		}
 		if issue.codexReviewPassed() {
-			passedBadge(c, "Review passed").Tooltip("Codex reviewed this pull request and found no issues.")
+			passedBadge("Review passed").Tooltip("Codex reviewed this pull request and found no issues.")
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		if !issue.IsDraft {
-			ui.Text(c, "Squashes the commits into one on "+issue.BaseRef).FontSize(13).TextColor(pal.textMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text("Squashes the commits into one on "+issue.BaseRef).Style(s.FontSize(13), s.TextColor(pal.textMuted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 		}
 	})
 }
 
 // checksSection lists the checks of a pull request's last commit, failing
 // ones first; the passing ones fold behind a row while there are many.
-func (a *App) checksSection(c *ui.Context, issue Issue) {
-	pal := paletteFor(c)
+func (a *App) checksSection(issue Issue, expanded bool) {
+	pal := paletteFor()
 	checks := issue.Checks
 	if !slices.IsSortedFunc(checks, compareChecks) {
 		// Rows cached before checks were sorted on arrival.
@@ -349,7 +364,7 @@ func (a *App) checksSection(c *ui.Context, issue Issue) {
 	}
 	shown := checks
 	const folded = 6
-	if !a.checksExpanded && len(checks) > folded {
+	if !expanded && len(checks) > folded {
 		shown = checks[:folded]
 	}
 	svg, color, _ := ciStyle(pal, issue.CIState)
@@ -365,35 +380,33 @@ func (a *App) checksSection(c *ui.Context, issue Issue) {
 	if svg == nil {
 		svg, color = iconPending, pal.textMuted
 	}
-	ui.Column(c.Key("checks")).Children(func() {
-		mergeSection(c, svg, color, title, checksSummary(checks), func() {
+	ui.Column().Children(func() {
+		mergeSection(svg, color, title, checksSummary(checks), func() {
 			target := issue.githubURL(a.repo) + "/checks"
-			iconButton(c, iconExternal, "Open checks on GitHub").OnClick(func() { openBrowser(target) })
+			iconButton(iconExternal, "Open checks on GitHub").OnClick(func() { openBrowser(target) })
 		})
-		ui.Column(c).Padding(0, 0, 6).Children(func() {
-			keys := uniqueKeys(shown)
-			for k, ch := range shown {
+		ui.Column().Style(s.Padding(0, 0, 6)).Children(func() {
+			for _, ch := range shown {
 				url := ch.URL
-				row := ui.ButtonBase(c.Key(keys[k])).Height(30).Padding(0, 16, 0, 60).Gap(8).
-					AlignItems(ui.Center).Justify(ui.Start).Label(ch.Name).Tooltip("Open " + ch.Name).Disabled(url == "")
-				row.Background(row.AnimateColor("bg", either(row.Hovered(), pal.rowHover, ui.Transparent), quick))
-				row.OnClick(func() { openBrowser(url) }).Children(func() {
-					ciIcon(c, ch.State)
+				ui.ButtonBase().Label(ch.Name).Tooltip("Open "+ch.Name).Disabled(url == "").
+					Style(s.Height(30), s.Padding(0, 16, 0, 60), s.Gap(8), s.Align(s.Center), s.Justify(s.Start), hoverFill(pal.rowHover)).
+					OnClick(func() { openBrowser(url) }).Children(func() {
+					ciIcon(ch.State)
 					if ch.Workflow != "" {
-						ui.Text(c, ch.Workflow+" /").FontSize(13.5).TextColor(pal.textMuted).SingleLine().Shrink(0)
+						ui.Text(ch.Workflow+" /").Style(s.FontSize(13.5), s.TextColor(pal.textMuted), s.SingleLine(true), s.NoShrink(true))
 					}
-					ui.Text(c, ch.Name).FontSize(13.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(ch.Name).Style(s.FontSize(13.5), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 				})
 			}
 			if len(checks) > folded {
 				label := fmt.Sprintf("Show all %d checks", len(checks))
-				if a.checksExpanded {
+				if expanded {
 					label = "Show fewer checks"
 				}
-				more := ui.ButtonBase(c.Key("checks_more")).Height(30).Padding(0, 16, 0, 60).Justify(ui.Start).AlignItems(ui.Center).Label(label)
-				more.Background(more.AnimateColor("bg", either(more.Hovered(), pal.rowHover, ui.Transparent), quick))
-				more.OnClick(func() { a.checksExpanded = !a.checksExpanded }).Children(func() {
-					ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(c.Theme().Accent)
+				ui.ButtonBase().Label(label).
+					Style(s.Height(30), s.Padding(0, 16, 0, 60), s.Justify(s.Start), s.Align(s.Center), hoverFill(pal.rowHover)).
+					OnClick(func() { a.checksExpanded = !a.checksExpanded }).Children(func() {
+					ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(s.Palette.Accent))
 				})
 			}
 		})

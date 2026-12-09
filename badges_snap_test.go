@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,28 +12,29 @@ func TestBadgeScreenshots(t *testing.T) {
 	if os.Getenv("SNAP") == "" {
 		t.Skip()
 	}
-	view := func(c *ui.Context) {
-		pal := paletteFor(c)
-		ui.Column(c).Fill().Padding(20).Gap(12).Background(pal.card).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Title of a pull request").FontSize(14).FontWeight(600)
-				labelPill(c, Label{Name: "Conflicts", Color: "cf222e"})
-				labelPill(c, Label{Name: "bug", Color: "d73a4a"})
-				labelPill(c, Label{Name: "enhancement", Color: "a2eeef"})
+	view := func() {
+		pal := paletteFor()
+		// TODO(mygo 1.0): .Background(pal.card) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12), s.Background(pal.card)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text("Title of a pull request").Style(s.FontSize(14), s.FontWeight(600))
+				labelPill(Label{Name: "Conflicts", Color: "cf222e"})
+				labelPill(Label{Name: "bug", Color: "d73a4a"})
+				labelPill(Label{Name: "enhancement", Color: "a2eeef"})
 			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "#42 · someone opened 2h ago").FontSize(12)
-				associationBadge(c, "MEMBER")
-				outlineBadge(c, "bot")
-				passedBadge(c, "review passed").Height(18).Padding(0, 6)
-				ciSummary(c, "SUCCESS")
-				reviewBadge(c, "APPROVED")
-				pill(c, "Generated", colorGeneratedBg, colorGeneratedFg)
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text("#42 · someone opened 2h ago").Style(s.FontSize(12))
+				associationBadge("MEMBER")
+				outlineBadge("bot")
+				passedBadge("review passed").Style(s.Height(18), s.Padding(0, 6))
+				ciSummary("SUCCESS")
+				reviewBadge("APPROVED")
+				pill("Generated", colorGeneratedBg, colorGeneratedFg)
 			})
 		})
 	}
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTester(view, 760, 110)
+		tt := newTester(view, 760, 110)
 		tt.SetDark(dark)
 		tt.Frame()
 		savePNG(t, tt, either(dark, "badges_dark.png", "badges.png"))

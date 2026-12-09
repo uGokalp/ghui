@@ -75,6 +75,7 @@ const (
 	wmAppCommand         = 0x0319
 	wmCaptureChanged     = 0x0215
 	wmImeSetContext      = 0x0281
+	wmImeNotify          = 0x0282
 	wmImeChar            = 0x0286
 	wmGetObject          = 0x003D
 	dlgcWantAllKeys      = 0x0004
@@ -86,6 +87,8 @@ const (
 	cfsPoint             = 0x0002
 	cfsExclude           = 0x0080
 	iaceDefault          = 0x0010
+	imnCloseCandidate    = 0x0004
+	imnOpenCandidate     = 0x0005
 	niCompositionStr     = 0x0015
 	cpsComplete          = 0x0001
 	cpsCancel            = 0x0004
@@ -123,19 +126,25 @@ type surface struct {
 	hwnd              uintptr
 
 	paintDC uintptr
+	// paint is what BeginPaint fills for the frame a WM_PAINT draws, on
+	// the heap, as the window procedure it calls may grow the stack;
+	// painting tells that it is in use.
+	paint    paintStruct
+	painting bool
 	// now tells that a frame draws at once: one a resize draws, or one
 	// FrameNow draws for a frame left to draw (platform.PacedSurface).
 	now      bool
 	tracking bool
 	buttons  int
 	// pressure is the last WM_POINTER message's (mouseDevice).
-	pressure float64
-	clicks   platform.ClickCounter
-	cursor   platform.Cursor
-	high     uint16 // a high surrogate of WM_CHAR waiting for its pair
-	ime      bool
-	caret    platform.RectF
-	input    platform.TextInputState
+	pressure   float64
+	clicks     platform.ClickCounter
+	cursor     platform.Cursor
+	high       uint16 // a high surrogate of WM_CHAR waiting for its pair
+	ime        bool
+	caret      platform.RectF
+	input      platform.TextInputState
+	candidates uint32 // the bit set of open candidate lists
 
 	// pointerAt is where on the screen the last WM_POINTER message's
 	// pointer was, in pixels (pointerMessage).
@@ -150,6 +159,8 @@ type surface struct {
 	// WM_MOUSEACTIVATE ate (MA_ACTIVATEANDEAT), which goes nowhere.
 	ateUp uint32
 
+	// capture gives the content every key pressed first (CaptureKeys).
+	capture bool
 	// keyTaken tells that the content took the key down, whose
 	// WM_SYSCHAR then opens no menu.
 	keyTaken bool
@@ -273,13 +284,14 @@ func (s *surface) freeComp() {
 }
 
 func (s *surface) Size() (float64, float64, float64) {
+	fn := procGetClientRect.Addr()
 	var r rect
-	procGetClientRect.Call(s.hwnd, uintptr(unsafe.Pointer(&r)))
+	callN(fn, s.hwnd, uintptr(unsafe.Pointer(&r)))
 	return s.toDIP(r.Right - r.Left), s.toDIP(r.Bottom - r.Top), float64(s.dpi()) / 96
 }
 
 func (s *surface) RequestFrame() {
-	procInvalidateRectW.Call(s.hwnd, 0, 0)
+	callN(procInvalidateRectW.Addr(), s.hwnd, 0, 0)
 	if !s.hiddenFrame && s.unpainted() {
 		s.hiddenFrame = true
 		s.w.b.post(s.drawHidden)
@@ -326,6 +338,7 @@ func (s *surface) uncloak() {
 	hr, _, _ := procDwmSetWindowAttribute.Call(s.w.hwnd, dwmwaCloak, uintptr(unsafe.Pointer(&off)), unsafe.Sizeof(off))
 	if !failed(hr) {
 		s.cloaked = false
+		s.w.b.uncloaked = true
 		procKillTimer.Call(s.hwnd, timerUncloak)
 	}
 }
@@ -595,6 +608,11 @@ func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
 	}
 }
 
+// CaptureKeys gives the content every key pressed first: the shortcuts of
+// the menus run for none, and DefWindowProc gets no system key (Alt
+// opening the menu bar, F10, Alt+Space, Alt+F4).
+func (s *surface) CaptureKeys(on bool) { s.capture = on }
+
 func (s *surface) SetCursor(c platform.Cursor) {
 	s.cursor = c
 	var pt point
@@ -681,13 +699,17 @@ func (s *surface) placeIME() {
 		return
 	}
 	defer procImmReleaseContext.Call(s.hwnd, himc)
-	dpi := s.dpi()
-	x, y := toPx(int(s.caret.X), dpi), toPx(int(s.caret.Y), dpi)
-	h := toPx(int(s.caret.H+0.5), dpi)
-	cf := compositionForm{Style: cfsPoint, Pos: point{x, y}}
+	at, h := imeCaretPixels(s.caret, s.dpi())
+	x, y := at.X, at.Y
+	cf := compositionForm{Style: cfsPoint, Pos: at}
 	procImmSetCompositionWnd.Call(himc, uintptr(unsafe.Pointer(&cf)))
 	cand := candidateForm{Style: cfsExclude, Pos: point{x, y + h}, Area: rect{x, y, x + 1, y + h}}
-	procImmSetCandidateWindow.Call(himc, uintptr(unsafe.Pointer(&cand)))
+	for lists := imeCandidateMask(s.candidates); lists != 0; lists >>= 1 {
+		if lists&1 != 0 {
+			procImmSetCandidateWindow.Call(himc, uintptr(unsafe.Pointer(&cand)))
+		}
+		cand.Index++
+	}
 }
 
 func (s *surface) send(ev platform.SurfaceEvent) bool {
@@ -767,11 +789,10 @@ func (s *surface) pointer(kind platform.SurfaceEventKind, lp uintptr, button int
 }
 
 // takeKeyboard gives the surface the keyboard as a press lands on it,
-// unless it shows a flyout that is not focusable: SetFocus would
-// activate the flyout, WS_EX_NOACTIVATE or not, and take the keyboard
-// from the parent, which keeps it while such a flyout shows (#2462).
+// unless its window is not focusable: SetFocus would activate the window,
+// WS_EX_NOACTIVATE or not, and take the keyboard from the active window (#2462).
 func (s *surface) takeKeyboard() {
-	if f := s.w.opts.Flyout; f != nil && !f.Focusable {
+	if !s.w.focusable() {
 		return
 	}
 	procSetFocus.Call(s.hwnd)
@@ -821,15 +842,29 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	}
 	switch m {
 	case wmPaint:
-		var ps paintStruct
-		dc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		ps, nested := &s.paint, s.painting
+		var dc uintptr
+		if nested {
+			// A WM_PAINT within one, as of a modal loop, on memory of its
+			// own, which Call moves to the heap.
+			ps = new(paintStruct)
+			dc, _, _ = procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(ps)))
+		} else {
+			s.painting = true
+			dc = callN(procBeginPaint.Addr(), hwnd, uintptr(unsafe.Pointer(ps)))
+		}
 		s.paintDC = dc
 		// Frames that follow each other as the content asks for them may
 		// wait until the swap chain has room for one, or, drawn in memory,
 		// until the display's next refresh (AwaitRefresh).
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: !s.now})
 		s.paintDC = 0
-		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		if nested {
+			procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(ps)))
+		} else {
+			callN(procEndPaint.Addr(), hwnd, uintptr(unsafe.Pointer(ps)))
+		}
+		s.painting = nested
 		if s.cloaked && s.drawn {
 			s.reveal()
 		}
@@ -979,19 +1014,19 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmMouseWheel, wmMouseHWheel:
 		pt := point{int32(int16(loword(lp))), int32(int16(hiword(lp)))}
 		procScreenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
-		delta := float64(int16(hiword(wp)))
-		precise := int(delta)%120 != 0
+		delta := int16(hiword(wp))
+		precise := preciseWheel(delta)
 		if pinching(m, wp) {
 			// A touchpad's pinch, which Windows sends as scrolling with
 			// Ctrl held, as it does Ctrl and two fingers: three notches'
 			// worth zoom twice as large.
-			s.send(platform.SurfaceEvent{Kind: platform.PointerZoom, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Scale: math.Exp(delta / 120 * math.Ln2 / 3), Mods: mods()})
+			s.send(platform.SurfaceEvent{Kind: platform.PointerZoom, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Scale: math.Exp(float64(delta) / 120 * math.Ln2 / 3), Mods: mods()})
 			return 0, true
 		}
 		// A line of the system's "lines to scroll" is 33 DIPs, as
 		// browsers scroll about 100 pixels a notch at the default 3;
 		// the terminal plugin scrolls a row a line (wheelRows).
-		dist := delta / 120 * float64(wheelLines()) * 33
+		dist := float64(delta) / 120 * float64(wheelLines()) * 33
 		ev := platform.SurfaceEvent{Kind: platform.PointerScroll, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Mods: mods(), Precise: precise}
 		if m == wmMouseWheel {
 			ev.DY = -dist
@@ -1023,7 +1058,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		if modifierKey(wp) {
 			s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: modifiers})
 		}
-		if s.menuShortcut(wp, false) {
+		// The shortcuts of the app's own items run before the content,
+		// unless it records the keys pressed (CaptureKeys).
+		if !s.capture && s.menuShortcut(wp, false) {
 			return 0, true
 		}
 		rawTaken := false
@@ -1034,12 +1071,12 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			rawTaken = s.rawKey(platform.RawKeyPressed, wp, lp, physical, modifiers)
 			s.keyTaken = rawTaken
 		}
-		if !s.keyTaken && s.menuShortcut(wp, true) {
+		if !s.keyTaken && !s.capture && s.menuShortcut(wp, true) {
 			return 0, true
 		}
 		// Alt+F4, Alt+Space and F10 keep working, and Alt the menu bar, unless
-		// the content took it as a key of its own.
-		return 0, m == wmKeyDown || rawTaken
+		// the content took it as a key of its own, or records the keys.
+		return 0, m == wmKeyDown || rawTaken || s.capture
 	case wmKeyUp, wmSysKeyUp:
 		modifiers := mods()
 		if modifierKey(wp) {
@@ -1057,13 +1094,16 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		} else {
 			rawTaken = s.rawKey(platform.RawKeyReleased, wp, lp, physical, modifiers)
 		}
-		return 0, m == wmKeyUp || rawTaken
+		// Alt let go of alone opens the menu bar, unless the content
+		// records the keys.
+		return 0, m == wmKeyUp || rawTaken || s.capture
 	case wmSysChar:
 		if s.menuRan {
 			return 0, true
 		}
-		if s.keyTaken {
-			// The content took Alt and the key, as a terminal does.
+		if s.keyTaken || s.capture {
+			// The content took Alt and the key, as a terminal does, or
+			// records the keys.
 			return 0, true
 		}
 		// Alt and a letter go to the window, which opens the menu of the
@@ -1107,17 +1147,18 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 				s.composed(platform.SurfaceEvent{Kind: platform.TextInput, Text: text})
 			}
 		}
-		if lp&gcsCompStr != 0 {
+		const preedit = gcsCompStr | gcsCursorPos
+		if lp&preedit != 0 {
 			text := imeString(himc, gcsCompStr)
 			pos, _, _ := procImmGetCompositionStrW.Call(himc, gcsCursorPos, 0, 0)
 			units := utf16.Encode([]rune(text))
-			caret := len(utf16.Decode(units[:min(int(pos), len(units))]))
+			caret := runeOffset(units, imeCursor(pos, len(units)))
 			s.composed(platform.SurfaceEvent{Kind: platform.TextComposition, Text: text, Caret: caret})
 		}
-		if lp&(gcsResultStr|gcsCompStr) == 0 && imeString(himc, gcsCompStr) == "" {
-			// Microsoft's Japanese IME gives the composition up (Esc) with
-			// neither, rather than with an empty GCS_COMPSTR, before
-			// WM_IME_ENDCOMPOSITION, which would keep the marked text.
+		if lp&(gcsResultStr|preedit) == 0 && imeString(himc, gcsCompStr) == "" {
+			// Microsoft's Japanese IME gives the composition up (Esc) without
+			// an update before WM_IME_ENDCOMPOSITION, which would keep the
+			// marked text.
 			if c := s.input.Client; c != nil {
 				s.clientComposition.Cancel(c)
 			} else {
@@ -1128,6 +1169,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		s.placeIME()
 		return 0, true
 	case wmImeEndComp:
+		s.candidates = 0
 		s.reconvert = nil
 		if c := s.input.Client; c != nil {
 			s.clientComposition.End(c)
@@ -1137,6 +1179,17 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	case wmImeChar:
 		return 0, true
+	case wmImeNotify:
+		switch wp {
+		case imnOpenCandidate:
+			if s.ime {
+				s.candidates |= uint32(lp)
+				s.placeIME()
+			}
+		case imnCloseCandidate:
+			s.candidates &^= uint32(lp)
+		}
+		// DefWindowProc still opens and closes the candidate windows.
 	case wmImeRequest:
 		return s.imeRequest(wp, lp), true
 	case wmGetObject:

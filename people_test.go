@@ -4,8 +4,6 @@ import (
 	"os"
 	"slices"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestDecodeReviewers(t *testing.T) {
@@ -110,7 +108,7 @@ func TestInboxFilterBarMutesFromItsMenu(t *testing.T) {
 	a, _ := testApp(t, KindPRs)
 	a.ws.inbox = inboxFixture()
 	a.inboxShown = true
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	if !tt.HasText("Requested from you") || !tt.HasText("acme/everyone") {
 		t.Fatal("rows should say why they are in the inbox")
@@ -130,7 +128,7 @@ func TestDetailPanelShowsReviewersAndToggles(t *testing.T) {
 	a.detail = IssueDetail{Issue: Issue{Kind: KindPRs, Number: 7, Title: "Speed up", State: "OPEN", Assignees: []string{"ann"},
 		Labels: []Label{{Name: "perf", Color: "0e8a16"}}, Milestone: "v1.0", Participants: []string{"ann", "cy"},
 		Reviewers: []Reviewer{{Login: "acme/everyone", Team: true}, {Login: "cy", State: "APPROVED"}}}}
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := newTester(a.view, 1200, 700)
 	tt.Frame()
 	for _, s := range []string{"Reviewers", "acme/everyone", "cy", "Assignees", "ann", "v1.0", "2 participants"} {
 		if !tt.HasText(s) {
@@ -160,7 +158,7 @@ func TestInboxScreenshots(t *testing.T) {
 	a.ws.inbox = inboxFixture()
 	a.ws.inbox.muted = map[string]bool{"team:acme/everyone": true}
 	a.inboxShown = true
-	tt := ui.NewTester(a.view, 1200, 600)
+	tt := newTester(a.view, 1200, 600)
 	tt.Frame()
 	savePNG(t, tt, "inbox_reasons.png")
 }

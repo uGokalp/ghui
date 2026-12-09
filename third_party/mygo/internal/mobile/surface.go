@@ -209,6 +209,12 @@ var _ platform.FrameRateSurface = (*surface)(nil)
 // draw with their GPUs.
 func (s *surface) PresentPixels([]byte, int, int, int) {}
 
+// CaptureKeys has nothing to do: the hosts give the keys of a hardware
+// keyboard to the content first, and an app has no menus with shortcuts
+// on a phone. What the system keeps (an iPad's Cmd+Tab and Globe keys,
+// Android's Home) never reaches the app.
+func (s *surface) CaptureKeys(on bool) {}
+
 // SetCursor shows a mouse's or a trackpad's pointer, on an iPad or a Chromebook.
 func (s *surface) SetCursor(c platform.Cursor) {
 	if c == s.cursor {
@@ -297,9 +303,10 @@ func (s *surface) CanStack() bool { return !s.w.opts.OwnScene && s.w.parent == n
 func (s *surface) StackMoves() bool { return runtime.GOOS == "ios" }
 
 func (s *surface) SetStack(screens []platform.StackScreen) {
-	c := wire.SetStack{ID: s.w.id, Titles: make([]string, len(screens)), Keys: make([]string, len(screens))}
+	c := wire.SetStack{ID: s.w.id, Titles: make([]string, len(screens)), Keys: make([]string, len(screens)), HideTabs: make([]bool, len(screens))}
 	for i, sc := range screens {
 		c.Titles[i], c.Keys[i] = sc.Title, strconv.FormatUint(sc.Key, 10)
+		c.HideTabs[i] = sc.HideTabs
 	}
 	s.w.b.call(&c, &wire.SetStackReply{})
 }
@@ -407,8 +414,8 @@ func (s *surface) touch(e *wire.TouchEvent) {
 		} else {
 			s.taps = 1
 		}
-		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y, Touch: true})
-		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Clicks: s.taps, Touch: true})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y, Touch: true, Pointer: platform.PointerTouch})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Clicks: s.taps, Touch: true, Pointer: platform.PointerTouch})
 	case "move":
 		if _, ok := s.fingers[e.Pointer]; !ok {
 			return
@@ -418,14 +425,14 @@ func (s *surface) touch(e *wire.TouchEvent) {
 			d := s.spread()
 			if s.pinchDist > 0 && d > 0 {
 				cx, cy := s.center()
-				s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: cx, Y: cy, Touch: true})
+				s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: cx, Y: cy, Touch: true, Pointer: platform.PointerTouch})
 				s.send(platform.SurfaceEvent{Kind: platform.PointerZoom, X: cx, Y: cy, Scale: d / s.pinchDist, Touch: true})
 			}
 			s.pinchDist = d
 			return
 		}
 		if s.touching && e.Pointer == s.primary {
-			s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y, Touch: true})
+			s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y, Touch: true, Pointer: platform.PointerTouch})
 		}
 	case "up", "cancel":
 		delete(s.fingers, e.Pointer)
@@ -442,7 +449,7 @@ func (s *surface) touch(e *wire.TouchEvent) {
 			s.cancel()
 			return
 		}
-		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Clicks: s.taps, Touch: true})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Clicks: s.taps, Touch: true, Pointer: platform.PointerTouch})
 		s.send(platform.SurfaceEvent{Kind: platform.PointerLeave, Touch: true})
 		s.lastTapX, s.lastTapY, s.lastTapTime = e.X, e.Y, e.Time
 	}
@@ -452,7 +459,7 @@ func (s *surface) touch(e *wire.TouchEvent) {
 // what it pressed.
 func (s *surface) cancel() {
 	s.touching = false
-	s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: -1e6, Y: -1e6, Touch: true, Canceled: true})
+	s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: -1e6, Y: -1e6, Touch: true, Pointer: platform.PointerTouch, Canceled: true})
 	s.send(platform.SurfaceEvent{Kind: platform.PointerLeave, Touch: true})
 	s.taps = 0
 }
@@ -523,17 +530,23 @@ func (s *surface) mouse(e *wire.TouchEvent) {
 	if e.Buttons&2 != 0 {
 		button = 1
 	}
+	// A pen (Apple Pencil) is a pointer of its own, with its pressure, as on
+	// the desktop: what draws can tell it from a finger and a mouse.
+	pointer, pressure := platform.PointerMouse, 0.0
+	if e.Kind == "pen" {
+		pointer, pressure = platform.PointerPen, e.Pressure
+	}
 	switch e.Phase {
 	case "down":
 		s.mouseButton = button
-		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Button: button, Clicks: 1})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Button: button, Clicks: 1, Pointer: pointer, Pressure: pressure})
 	case "up":
 		// The one that went down: a release tells of none held any more.
-		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Button: s.mouseButton, Clicks: 1})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Button: s.mouseButton, Clicks: 1, Pointer: pointer})
 	case "cancel":
 		s.send(platform.SurfaceEvent{Kind: platform.PointerLeave})
 	default:
-		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y, Pointer: pointer, Pressure: pressure})
 	}
 }
 
@@ -723,6 +736,14 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 		reply := wire.AccessibilityActionReply{}
 		if s := sf(e.ID); s != nil {
 			reply.Handled = s.accessAction(e.Node, e.Action)
+		}
+		reply.Encode(w)
+	case wire.EventScrollsAt:
+		var e wire.ScrollsAtEvent
+		e.Decode(r)
+		reply := wire.ScrollsAtReply{}
+		if s := sf(e.ID); s != nil {
+			reply.Taken = s.send(platform.SurfaceEvent{Kind: platform.SurfaceScrollsAt, X: e.X, Y: e.Y, DY: e.DY})
 		}
 		reply.Encode(w)
 	default:

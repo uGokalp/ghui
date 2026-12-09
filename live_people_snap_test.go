@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // liveDetail opens a real pull request, its body and comments loaded.
-func liveDetail(t *testing.T, repo Repository, number int) (*App, *ui.Tester) {
+func liveDetail(t *testing.T, repo Repository, number int) (*App, tester) {
 	a, _ := testApp(t, KindPRs)
 	a.changeRepository(repo)
 	a.activeIssue = number
@@ -22,7 +22,7 @@ func liveDetail(t *testing.T, repo Repository, number int) (*App, *ui.Tester) {
 		}
 		a.applyDetailResult(DetailResult{Request: r, Part: part, Detail: d, Done: true})
 	}
-	tt := ui.NewTester(a.view, 1440, 1000)
+	tt := newTester(a.view, 1440, 1000)
 	for range 8 {
 		tt.Frame()
 		tt.Advance(5e8)
@@ -75,7 +75,7 @@ func TestLiveMarkdownScreenshots(t *testing.T) {
 			}
 		}
 		if c.name == "botcomment" {
-			a.detailList.ScrollTo(detailComments, ui.Start)
+			a.detailList.ScrollTo(detailComments, s.Start)
 			for range 4 {
 				tt.Frame()
 				tt.Advance(5e8)
