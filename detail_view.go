@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -270,7 +271,10 @@ func (a *App) detailView() {
 }
 
 func (a *App) detailThread(p *place) {
-	list := ui.List(live(a.detailRows), func(r detailRow) string { return r.key }, func(r detailRow, _ ui.ListRow) {
+	// The rows change as the conversation does, not as the window scrolls,
+	// so that the cards in view are not made again and measured afresh.
+	rows := ui.NewMemoFunc(live(a.detailRows), func(x, y []detailRow) bool { return reflect.DeepEqual(x, y) })
+	list := ui.List(rows, func(r detailRow) string { return r.key }, func(r detailRow, _ ui.ListRow) {
 		ui.Column().Style(style.MaxWidth(1040), style.Margin(0, style.AutoMargin), style.Padding(0, 18), style.Width(style.Fill), style.Gap(14)).Children(func() {
 			switch r.kind {
 			case detailTop:
