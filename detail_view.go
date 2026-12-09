@@ -270,6 +270,11 @@ func (a *App) detailView() {
 	})
 }
 
+// maxConversationRows is how many of a conversation's cards are made
+// at once, all of them up to it: its cards differ in height so much that
+// a list guessing at those it has not made jumps as it makes them.
+const maxConversationRows = 400
+
 func (a *App) detailThread(p *place) {
 	// The rows change as the conversation does, not as the window scrolls,
 	// so that the cards in view are not made again and measured afresh.
@@ -289,7 +294,8 @@ func (a *App) detailThread(p *place) {
 				a.commentForm()
 			}
 		})
-	}).Style(style.Grow(1), style.MinWidth(0), style.Gap(14), style.Padding(16, 0, 32))
+	}).Style(style.Grow(1), style.MinWidth(0), style.Gap(14), style.Padding(16, 0, 32)).
+		Overscan(maxConversationRows)
 	keepPlace(list, p)
 }
 

@@ -174,21 +174,23 @@ func (a *App) issueList(pal *palette) {
 	list := ui.List(visible, func(i Issue) int { return i.Number }, a.issueRow(pal, p)).
 		Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(listBarH, 1, footerH, 1))
 	list.ScrollbarInsets(s.Pad(listBarH, 0, footerH, 0))
-	list.Children(func() {
-		when(func() bool { return a.loading && len(a.issues) == 0 }, func() {
-			for i := range 10 {
-				ui.Row().Style(s.Gap(10), s.Padding(12, 12, 12, 46), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-					ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Background(s.Palette.Surface))
-					ui.Column().Style(s.Gap(8), s.Grow(1)).Children(func() {
-						ui.Box().Style(s.Height(14), s.Width(s.Percent(float32(65-i%3*9))), s.Radius(4), s.Background(s.Palette.Surface))
-						ui.Box().Style(s.Height(10), s.Width(s.Percent(28)), s.Radius(3), s.Background(s.Palette.Surface))
+	when(func() bool { return len(visible.Get()) == 0 }, func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Left(1), s.Right(1), s.Top(listBarH)).Children(func() {
+			when(func() bool { return a.loading && len(a.issues) == 0 }, func() {
+				for i := range 10 {
+					ui.Row().Style(s.Gap(10), s.Padding(12, 12, 12, 46), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+						ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Background(s.Palette.Surface))
+						ui.Column().Style(s.Gap(8), s.Grow(1)).Children(func() {
+							ui.Box().Style(s.Height(14), s.Width(s.Percent(float32(65-i%3*9))), s.Radius(4), s.Background(s.Palette.Surface))
+							ui.Box().Style(s.Height(10), s.Width(s.Percent(28)), s.Radius(3), s.Background(s.Palette.Surface))
+						})
 					})
+				}
+			}, func() {
+				ui.Column().Style(s.Gap(10), s.Padding(72, 24), s.Align(s.Center)).Children(func() {
+					ui.Text(live(func() string { t, _ := a.emptyList(); return t })).Style(s.FontSize(20), s.FontWeight(s.Bold))
+					ui.Text(live(func() string { _, m := a.emptyList(); return m })).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 				})
-			}
-		}, func() {
-			ui.Column().Style(s.Gap(10), s.Padding(72, 24), s.Align(s.Center)).Children(func() {
-				ui.Text(live(func() string { t, _ := a.emptyList(); return t })).Style(s.FontSize(20), s.FontWeight(s.Bold))
-				ui.Text(live(func() string { _, m := a.emptyList(); return m })).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 	})
