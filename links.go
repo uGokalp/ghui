@@ -121,8 +121,6 @@ func parsePRNumber(text string) (int, error) {
 var (
 	issueReference = regexp.MustCompile(`(^|[^\w/#&])((?:[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)?#[0-9]+)\b`)
 	htmlComment    = regexp.MustCompile(`(?s)<!--.*?-->`)
-	htmlImage      = regexp.MustCompile(`(?i)<img\s[^>]*>`)
-	htmlAttr       = regexp.MustCompile(`(?i)(src|alt)\s*=\s*("([^"]*)"|'([^']*)')`)
 	codeSpan       = regexp.MustCompile("`+[^`]*`+")
 	markdownLink   = regexp.MustCompile(`\[[^\]]*\]\([^)]*\)|<https?://[^>]*>|https?://\S+`)
 )
@@ -145,6 +143,7 @@ func hasIssueReferenceCandidate(s string) bool {
 // go, <img> tags become images, and #123 or owner/repo#123 references become
 // links that open inside the app. Fenced code stays as written.
 func discussionMarkdown(body string, repo Repository) string {
+	body = foldDetails(body)
 	if !strings.Contains(body, "```") && !strings.Contains(body, "~~~") {
 		return prose(body, repo)
 	}
@@ -182,23 +181,7 @@ func prose(text string, repo Repository) string {
 	if strings.Contains(text, "<!--") {
 		text = htmlComment.ReplaceAllString(text, "")
 	}
-	if containsFold(text, "<img") {
-		text = htmlImage.ReplaceAllStringFunc(text, func(tag string) string {
-			var src, alt string
-			for _, m := range htmlAttr.FindAllStringSubmatch(tag, -1) {
-				value := m[3] + m[4]
-				if strings.EqualFold(m[1], "src") {
-					src = value
-				} else {
-					alt = value
-				}
-			}
-			if src == "" {
-				return tag
-			}
-			return "![" + bracketRemover.Replace(alt) + "](" + strings.ReplaceAll(src, " ", "%20") + ")"
-		})
-	}
+	text = htmlToMarkdown(text)
 	if !hasIssueReferenceCandidate(text) {
 		return text
 	}

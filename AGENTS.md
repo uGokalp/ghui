@@ -60,10 +60,16 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
 - `links.go`: GitHub URL parsing and Markdown reference linking. Uploaded
   images (`user-attachments`) and files in a repository load through `gh`
   (`loadImage`), so a private repository's show.
+- `html.go`: the HTML of discussions as Markdown, since the Markdown view
+  shows an HTML block as its source: `<details>` becomes a fenced block
+  (`ghui-details`) that `detailsBlock` folds, and lists, links, images,
+  headings and tables their Markdown, outside code. `decodeImage` shows an
+  SVG wrapping one picture (Mend's badges) as that picture.
 - `avatars.go`: people's pictures, loaded once per address for every tab
   (`w.avatar`), drawn in a discussion card's header with `ui.Avatar`.
 - `chatgpt.go`: the ChatGPT review flow and Firefox history lookup.
-- `theme.go`: kero's look: the wash, the card, the palette (light and dark).
+- `theme.go`: kero's look: the wash, the card, the palette (light and dark),
+  in GitHub's blue, green and red (`githubTheme` sets the accent).
 - `chrome.go`: the window's shell, the card's toolbar, tabs, animations.
   The toolbar keeps its controls in fixed slots, so switching Open/Closed or
   Conversation/Files moves nothing.

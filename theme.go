@@ -48,10 +48,10 @@ var lightPalette = palette{
 	chip:        ui.RGBA(0, 0, 0, 0.045),
 	diffBg:      ui.Hex("#f8f8f6"),
 	fileHeader:  ui.Hex("#ffffff"),
-	addText:     ui.RGB(31, 122, 68),
-	delText:     ui.RGB(184, 49, 47),
-	viewed:      ui.RGB(31, 122, 68),
-	attention:   ui.Hex("#c27b0f"),
+	addText:     ui.Hex("#1a7f37"),
+	delText:     ui.Hex("#d1242f"),
+	viewed:      ui.Hex("#1a7f37"),
+	attention:   ui.Hex("#9a6700"),
 	segFace:     ui.Hex("#ffffff"),
 	searchBG:    ui.RGBA(0, 0, 0, 0.055),
 }
@@ -70,12 +70,21 @@ var darkPalette = palette{
 	chip:        ui.RGBA(255, 255, 255, 0.07),
 	diffBg:      ui.Hex("#1c1c20"),
 	fileHeader:  ui.Hex("#28282d"),
-	addText:     ui.RGB(111, 208, 148),
-	delText:     ui.RGB(238, 126, 126),
-	viewed:      ui.RGB(111, 208, 148),
-	attention:   ui.Hex("#f0a33a"),
+	addText:     ui.Hex("#3fb950"),
+	delText:     ui.Hex("#f85149"),
+	viewed:      ui.Hex("#3fb950"),
+	attention:   ui.Hex("#d29922"),
 	segFace:     ui.RGBA(255, 255, 255, 0.10),
 	searchBG:    ui.RGBA(255, 255, 255, 0.08),
+}
+
+// githubTheme is the window's theme in GitHub's blue, which links, chips
+// and focus take, in place of the system's accent.
+func githubTheme(c *ui.Context) *ui.Theme {
+	t := *c.Theme()
+	t.Accent = either(t.Dark, ui.Hex("#4493f8"), ui.Hex("#0969da"))
+	t.AccentText = ui.Hex("#ffffff")
+	return &t
 }
 
 func paletteFor(c *ui.Context) *palette {

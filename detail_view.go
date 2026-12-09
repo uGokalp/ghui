@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,14 +34,14 @@ func loadImage(url string) (ui.ImageSource, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ui.DecodeImage([]byte(out))
+		return decodeImage([]byte(out))
 	}
 	if file, ok := parseRepositoryFile(url); ok {
 		var err error
 		for n := 1; n < len(file.refAndPath) && n <= maxRefSegments; n++ {
 			var out string
 			if out, err = runGHRaw(context.Background(), file.contentsArgs(n)...); err == nil {
-				return ui.DecodeImage([]byte(out))
+				return decodeImage([]byte(out))
 			}
 		}
 		return nil, err
@@ -53,6 +57,33 @@ func loadImage(url string) (ui.ImageSource, error) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, err
+	}
+	return decodeImage(data)
+}
+
+var (
+	svgEmbeddedImage = regexp.MustCompile(`<image\b[^>]*href="data:image/(?:png|jpeg|gif);base64,([A-Za-z0-9+/=\s]+)"`)
+	svgSize          = regexp.MustCompile(`<svg\b[^>]*?\swidth="([\d.]+)"[^>]*?\sheight="([\d.]+)"`)
+)
+
+// decodeImage decodes a picture, and an SVG that only wraps one, as the
+// badges of Mend's, as that picture at the SVG's size: SVGs draw no
+// <image>.
+func decodeImage(data []byte) (ui.ImageSource, error) {
+	if m := svgEmbeddedImage.FindSubmatch(data); m != nil && bytes.Contains(data[:min(len(data), 512)], []byte("<svg")) {
+		if raw, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(m[1])), "")); err == nil {
+			side := 0
+			if size := svgSize.FindSubmatch(data); size != nil {
+				w, _ := strconv.ParseFloat(string(size[1]), 32)
+				h, _ := strconv.ParseFloat(string(size[2]), 32)
+				side = int(math.Ceil(max(w, h)))
+			}
+			if side > 0 {
+				if b, err := ui.DecodeBitmapScaled(raw, side); err == nil {
+					return b, nil
+				}
+			}
+		}
 	}
 	return ui.DecodeImage(data)
 }
@@ -100,6 +131,7 @@ func (a *App) markdownOptions() *markdown.Options {
 			WrapCode:  true,
 			Theme:     &markdown.Theme{FontSize: discussionFontSize},
 			CodeBlock: a.codeBlock,
+			Code:      map[string]func(*ui.Context, *markdown.CodeBlockView){detailsLanguage: a.detailsBlock, openDetailsLanguage: a.detailsBlock},
 		}
 	}
 	return a.md

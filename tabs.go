@@ -236,15 +236,16 @@ func (w *Workspace) post(fn func()) {
 }
 
 func (w *Workspace) view(c *ui.Context) {
-	a := w.current()
-	if a == nil {
-		w.welcomeView(c)
-		w.savePreferences()
-		return
-	}
-	// Each tab's elements are its own, so one tab's fields and animations
-	// do not carry into another's.
-	ui.Column(c.Key(a.id)).Fill().AlignItems(ui.Stretch).Children(func() { a.view(c) })
+	ui.Themed(c, githubTheme(c)).Fill().AlignItems(ui.Stretch).Children(func() {
+		a := w.current()
+		if a == nil {
+			w.welcomeView(c)
+			return
+		}
+		// Each tab's elements are its own, so one tab's fields and animations
+		// do not carry into another's.
+		ui.Column(c.Key(a.id)).Fill().AlignItems(ui.Stretch).Children(func() { a.view(c) })
+	})
 	w.savePreferences()
 }
 

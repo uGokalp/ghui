@@ -76,8 +76,9 @@ opens that pull request in the running app, as does
 - **Details panel** beside a conversation, as GitHub's sidebar: reviewers
   (teams and code owners, with their verdicts), assignees, labels,
   milestone and participants (`⌥⌘I` hides it).
-- **Conversations** in Markdown (tables, task lists, code, images, including
-  a private repository's), reactions, review summaries and inline review
+- **Conversations** in Markdown as GitHub renders it: tables, task lists,
+  code, alerts, images (a private repository's too), and the HTML bots
+  write, with `<details>` folded, reactions, review summaries and inline review
   comments in order, and the merge box: reviews, checks, conflicts and
   **Squash and merge**.
 - **Diffs** as one scroll of files with sticky headers: unified or split
