@@ -186,6 +186,8 @@ type nodeExt struct {
 	onMove   func(x, y float32)
 	onFocus  func(bool)
 	onScroll func(dx, dy float32) bool
+	// onScrollAfter hears a scroll after the content under it had it.
+	onScrollAfter func(taken bool) bool
 	// onMenu opens the node's context menu at a point of the window;
 	// menuPress runs as a click opens one on the node or inside it, as a
 	// row of a collection is then chosen.

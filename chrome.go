@@ -50,7 +50,7 @@ func (a *App) view() {
 		a.trackPage()
 	})
 	a.shortcuts()
-	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).OnScroll(a.swipeInput)
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).OnScrollAfter(a.swipeInput)
 	backdrop(row, pal)
 	row.Children(func() {
 		width := ui.NewSignal(a.ws.sidebarWidth)

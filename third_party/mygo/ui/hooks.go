@@ -443,6 +443,9 @@ type ScrollEvent struct {
 	// moving and its last as they leave, on macOS.
 	Began, Ended bool
 	Mods         Modifiers
+	// Taken, for OnScrollAfter, says whether what is under the pointer
+	// took the scroll.
+	Taken bool
 }
 
 // Distance returns how far the scroll goes in DIPs, as scroll containers
@@ -463,6 +466,26 @@ func (el Element) OnScroll(fn func(ScrollEvent) bool) Element {
 			r := e.absRect(id)
 			ev.X -= r.X
 			ev.Y -= r.Y
+			return fn(ev)
+		}
+	}
+	return el
+}
+
+// OnScrollAfter runs fn as the wheel or a touchpad scrolls over the
+// element or what is inside it, after the handlers and scroll containers
+// there had it, as Taken says: for a gesture that is what the content
+// leaves, as a swipe between pages. fn reports whether it took the
+// scroll.
+func (el Element) OnScrollAfter(fn func(ScrollEvent) bool) Element {
+	if id := el.node(); id != 0 {
+		e := el.c.e
+		e.x(id).onScrollAfter = func(taken bool) bool {
+			ev := e.wheel
+			r := e.absRect(id)
+			ev.X -= r.X
+			ev.Y -= r.Y
+			ev.Taken = taken
 			return fn(ev)
 		}
 	}

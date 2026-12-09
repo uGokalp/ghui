@@ -142,7 +142,7 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   `ui.AfterHandlers`, a patch); bindings read it through `live`, parts
   whose structure follows the state are `on(key, …)` (`ui.DynamicOn`), and
   `place` keeps a list's scroll and chosen row across its elements.
-- `third_party/mygo`: MyGo v1.0.0-beta.9 with six changes, used through
+- `third_party/mygo`: MyGo v1.0.0-beta.9 with seven changes, used through
   `replace` in `go.mod`: Godot's files highlight: GDScript, Godot shaders,
   and `.tscn`, `.tres`, `.godot`, `.import` as INI (`ui/syntax/languages.go`);
   a Markdown table cell of images alone shows them, its column as wide as
@@ -152,7 +152,9 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   AppKit's `phase`), so a swipe goes as they leave; `ui.AfterHandlers`
   (`internal/reactive`); `Context.ClearFocus` (`ui/async.go`); and a
   `Split`'s divider over its panes, so its handle takes the pointer over
-  the second too (`ui/split.go`). Drop them once upstream has them.
+  the second too (`ui/split.go`); and `Element.OnScrollAfter`, which hears
+  a scroll after the content under it, for the swipe between pages
+  (`ui/hooks.go`). Drop them once upstream has them.
   Because MyGo is replaced with a directory, its SQLite builds from its Zig
   sources: `just native` (a step of `just test` and `just run`) needs `zig`.
 

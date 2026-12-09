@@ -191,6 +191,11 @@ func (a *App) swipeAt(ev ui.ScrollEvent, now time.Time) bool {
 		a.swipeEnd()
 		return s.sideways
 	}
+	if ev.Taken && !s.sideways {
+		// What the content under the fingers scrolls with is a scroll.
+		s.vertical = true
+		return false
+	}
 	s.dx += ev.DX
 	s.dy += ev.DY
 	if dt > 0 && dt < swipeGap {

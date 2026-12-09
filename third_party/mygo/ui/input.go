@@ -1487,6 +1487,21 @@ func (e *engine) revealRect(id nodeID, r Rect, pad float32) {
 // took it, and a touchpad's swipe between pages goes back on macOS where
 // nothing took it sideways.
 func (e *engine) scroll(p Point, dx, dy float32, precise bool) (took, sideways bool) {
+	took, sideways = e.scrollIn(p, dx, dy, precise)
+	for id := e.deepHit(p); id != 0; id = e.n(id).parent {
+		if x := e.ext[id]; x != nil && x.onScrollAfter != nil {
+			after := false
+			fn, taken := x.onScrollAfter, took
+			e.handle(func() { after = fn(taken) })
+			if after {
+				return true, true
+			}
+		}
+	}
+	return took, sideways
+}
+
+func (e *engine) scrollIn(p Point, dx, dy float32, precise bool) (took, sideways bool) {
 	// Handlers hear the wheel as it turned; Shift turns it sideways for
 	// the scroll containers, which move only for what handlers leave.
 	hdx, hdy := dx, dy

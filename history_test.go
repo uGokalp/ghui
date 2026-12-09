@@ -41,3 +41,23 @@ func TestSwipeKeepsItsGestureFromScrolling(t *testing.T) {
 		t.Fatal("a swipe was taken while typing")
 	}
 }
+
+func TestSwipeLeavesWhatTheContentScrollsWith(t *testing.T) {
+	a, _ := testApp(t, KindPRs)
+	at := time.Unix(0, 0)
+	scroll := func(ev ui.ScrollEvent) bool {
+		at = at.Add(10 * time.Millisecond)
+		ev.Precise = true
+		return a.swipeAt(ev, at)
+	}
+
+	if scroll(ui.ScrollEvent{DX: 12, DY: 2, Began: true, Taken: true}) {
+		t.Fatal("a diagonal scroll the diff took was taken as a swipe")
+	}
+	if scroll(ui.ScrollEvent{DX: 90}) {
+		t.Fatal("a scroll the content began turned into a swipe as it ran out")
+	}
+	if scroll(ui.ScrollEvent{DX: 12, Began: true}) != true {
+		t.Fatal("a sideways scroll the content left was not a swipe")
+	}
+}
