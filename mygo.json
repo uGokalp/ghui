@@ -1,7 +1,7 @@
 {
   "name": "ghui",
   "identifier": "com.umurgokalp.ghui",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "urlSchemes": ["ghui"],
   "out": "build"
 }
