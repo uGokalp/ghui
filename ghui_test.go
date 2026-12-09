@@ -1186,7 +1186,7 @@ func TestLineComments(t *testing.T) {
 }
 
 func TestDecodeInbox(t *testing.T) {
-	items, err := decodeInbox(`{"data":{
+	res, err := decodeInbox(`{"data":{"viewer":{"login":"me"},
 "reviews":{"nodes":[{"__typename":"PullRequest","number":3,"title":"Fix","url":"https://github.com/o/r/pull/3","isDraft":false,"reviewDecision":"REVIEW_REQUIRED","repository":{"nameWithOwner":"o/r"}}]},
 "assigned":{"nodes":[{"__typename":"PullRequest","number":3,"title":"Fix","url":"https://github.com/o/r/pull/3","repository":{"nameWithOwner":"o/r"}},
  {"__typename":"Issue","number":9,"title":"Crash","url":"https://github.com/o/s/issues/9","repository":{"nameWithOwner":"o/s"}}]},
@@ -1194,9 +1194,11 @@ func TestDecodeInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 2 || items[0].section != inboxReviews || items[0].Issue.Kind != KindPRs || items[0].Issue.ReviewDecision != "REVIEW_REQUIRED" ||
-		items[1].section != inboxAssigned || items[1].Issue.Kind != KindIssues || items[1].Repo != (Repository{"o", "s"}) {
-		t.Errorf("items = %+v", items)
+	items := res.items
+	if res.viewer != "me" || len(items) != 2 || !slices.Equal(items[0].sections, []inboxSection{inboxReviews, inboxAssigned}) || items[0].Issue.Kind != KindPRs ||
+		items[0].Issue.ReviewDecision != "REVIEW_REQUIRED" ||
+		!slices.Equal(items[1].sections, []inboxSection{inboxAssigned}) || items[1].Issue.Kind != KindIssues || items[1].Repo != (Repository{"o", "s"}) {
+		t.Errorf("inbox = %+v", res)
 	}
 }
 

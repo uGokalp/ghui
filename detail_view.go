@@ -132,8 +132,8 @@ const (
 	detailComments
 )
 
-// detailView is one list, so that a long discussion builds only the cards
-// in view on each frame.
+// detailView is the conversation, one list so that a long discussion builds
+// only the cards in view on each frame, beside the panel of its people.
 func (a *App) detailView(c *ui.Context) {
 	now := time.Now()
 	comments := a.detail.Comments
@@ -165,6 +165,19 @@ func (a *App) detailView(c *ui.Context) {
 		ls.ScrollTo(detailHeading, ui.Start)
 		a.jumpToComments = false
 	}
+	pal := paletteFor(c)
+	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		a.detailThread(c, now, rows, footerAt, mergeAt)
+		if a.ws.detailPanel {
+			ui.Box(c).Width(1).Shrink(0).Background(pal.divider)
+			a.detailPanel(c, pal)
+		}
+	})
+}
+
+func (a *App) detailThread(c *ui.Context, now time.Time, rows, footerAt, mergeAt int) {
+	comments := a.detail.Comments
+	ls := &a.detailList
 	ui.List(c.Key("detail_"+a.kind.key()+"_"+strconv.Itoa(a.activeIssue)), ls, rows, func(i int) {
 		ui.Column(c).MaxWidth(1040).Margin(0, ui.Auto).Padding(0, 18).FillWidth().Gap(14).Children(func() {
 			switch {
@@ -185,7 +198,7 @@ func (a *App) detailView(c *ui.Context) {
 				a.detailFooter(c)
 			}
 		})
-	}).Grow(1).Gap(14).Padding(16, 0, 32)
+	}).Grow(1).MinWidth(0).Gap(14).Padding(16, 0, 32)
 }
 
 // detailFooterShown tells whether the comments end with a note or Load more.
@@ -228,7 +241,7 @@ func (a *App) detailTop(c *ui.Context, now time.Time) {
 			ui.Span{Text: fmt.Sprintf(" opened this %s %s · %s%s", singular, relativeTime(issue.CreatedAt, now), plural(issue.Comments, "comment"), a.chatgptReviewMarker(issue))}).
 			FontSize(14).TextColor(t.TextMuted).Margin(0, 0, 0, 2)
 	})
-	if len(issue.Labels) > 0 {
+	if len(issue.Labels) > 0 && !a.ws.detailPanel {
 		ui.Row(c).Wrap().Gap(6).Children(func() {
 			for _, l := range issue.Labels {
 				labelPill(c, l)

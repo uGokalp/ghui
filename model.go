@@ -128,6 +128,11 @@ type Issue struct {
 	LinkedIssues      int     `json:",omitempty"`
 	CIState           string  `json:",omitempty"`
 	Checks            []Check `json:",omitempty"`
+	// What the page's panel shows: reviewers (pull requests), participants,
+	// and the pictures of the people on it by login.
+	Reviewers    []Reviewer        `json:",omitempty"`
+	Participants []string          `json:",omitempty"`
+	Avatars      map[string]string `json:",omitempty"`
 }
 
 type Check struct {

@@ -86,6 +86,8 @@ type Workspace struct {
 	shortNames   bool
 	// sidebarWidth is the sidebar's, as the user drags its edge.
 	sidebarWidth float32
+	// detailPanel shows reviewers, assignees and the rest beside a conversation.
+	detailPanel bool
 	// guides are the pull requests' guides, by guideKey; guideAgent is
 	// the agent writing them, the first installed when empty.
 	guides     map[string]*guideJob
@@ -98,7 +100,7 @@ func newWorkspace() *Workspace {
 		life: life, quitting: quitting,
 		tabSaves: orderedSave{what: "your tabs"}, favoriteSaves: orderedSave{what: "your favorites"},
 		keySaves: orderedSave{what: "your shortcuts"}, prefSaves: orderedSave{what: "your settings"},
-		aliasSaves: orderedSave{what: "your repository names"}, sidebarWidth: sidebarWidth,
+		aliasSaves: orderedSave{what: "your repository names"}, sidebarWidth: sidebarWidth, detailPanel: true,
 		drafts:  map[string]map[int]string{},
 		keys:    newKeymap(),
 		reviews: map[string]ChatgptReview{}, reviewPending: map[string]bool{},

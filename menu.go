@@ -13,7 +13,7 @@ var menuLayout = []struct {
 	ids   []string
 }{
 	{"File", []string{"tab.new", "tab.reopen", "repository", "goto", "", "tab.close"}},
-	{"View", []string{"refresh", "", "prs", "issues", "", "item.conversation", "item.files", "", "list.compact", "files.layout", "", "palette"}},
+	{"View", []string{"refresh", "", "prs", "issues", "", "item.conversation", "item.files", "item.panel", "", "list.compact", "files.layout", "", "palette"}},
 	{"Go", []string{"back", "", "tab.next", "tab.previous", "", "github", "copyurl"}},
 }
 

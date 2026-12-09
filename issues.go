@@ -136,7 +136,8 @@ type gqlIssue struct {
 	AuthorAssoc    string                  `json:"authorAssociation"`
 	ReviewDecision string                  `json:"reviewDecision"`
 	ClosingIssues  *gqlCount               `json:"closingIssuesReferences"`
-	Commits        *struct {
+	gqlPeople
+	Commits *struct {
 		Nodes []struct {
 			Commit struct {
 				StatusCheckRollup *struct {
@@ -276,6 +277,7 @@ func (n gqlIssue) issue() (Issue, error) {
 	if n.Milestone != nil {
 		issue.Milestone = n.Milestone.Title
 	}
+	n.people(&issue)
 	issue.AuthorAssociation, issue.ReviewDecision = n.AuthorAssoc, n.ReviewDecision
 	if n.ClosingIssues != nil {
 		issue.LinkedIssues = n.ClosingIssues.TotalCount

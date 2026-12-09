@@ -332,7 +332,7 @@ func (a *App) mergeActions(c *ui.Context, issue Issue) {
 		}
 		ui.Spacer(c)
 		if !issue.IsDraft {
-			ui.Text(c, "Squashes the commits into one on "+issue.BaseRef).FontSize(13).TextColor(pal.textMuted).SingleLine()
+			ui.Text(c, "Squashes the commits into one on "+issue.BaseRef).FontSize(13).TextColor(pal.textMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		}
 	})
 }

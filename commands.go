@@ -252,6 +252,10 @@ var commands = func() []*command {
 			keys: []Binding{key(cmd, ui.KeyJ)}, run: func(a *App) { a.jumpToComments = true }},
 		{id: "item.comment", group: groupItems, title: "Write a comment", words: "reply respond", scope: scopeConversation, icon: iconComment,
 			keys: []Binding{key(0, ui.KeyC)}, when: (*App).canAddComment, run: (*App).focusComment},
+		{id: "item.panel", group: groupItems, title: "Details panel", menuTitle: "Toggle Details Panel", words: "sidebar reviewers assignees labels milestone participants people", scope: scopeConversation, icon: iconPanel,
+			keys:  []Binding{key(alt, ui.KeyI)},
+			label: func(a *App) string { return either(a.ws.detailPanel, "Hide details panel", "Show details panel") },
+			run:   func(a *App) { a.ws.detailPanel = !a.ws.detailPanel }},
 		{id: "item.checks", group: groupItems, title: "Checks on GitHub", words: "ci actions", scope: scopeItem, icon: iconExternal,
 			when: isPR, run: func(a *App) { openBrowser(itemURL(a) + "/checks") }},
 

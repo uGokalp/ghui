@@ -70,7 +70,12 @@ opens that pull request in the running app, as does
   Comfortable and compact rows. Rows show as soon as stored ones load, and
   GitHub's answer replaces them.
 - **Inbox**: review requests, assignments, mentions and your open pull
-  requests across every repository.
+  requests across every repository, each saying why it is there: asked of
+  you or of which team. Filter by reason, or right-click a team to hide
+  its requests, as one sent to a whole organization.
+- **Details panel** beside a conversation, as GitHub's sidebar: reviewers
+  (teams and code owners, with their verdicts), assignees, labels,
+  milestone and participants (`⌥⌘I` hides it).
 - **Conversations** in Markdown (tables, task lists, code, images, including
   a private repository's), reactions, review summaries and inline review
   comments in order, and the merge box: reviews, checks, conflicts and

@@ -79,7 +79,13 @@ feature done. For UI changes, run `just shots` and look at the PNGs.
   annotations; viewer lines map to files' lines through `linesOf`.
 - `inbox.go`: the account's inbox across repositories (review requests,
   assignments, mentions, its open pull requests), one GraphQL search,
-  shared by every tab and shown in place of a tab's list.
+  shared by every tab and shown in place of a tab's list. Each item keeps
+  its reasons: a review asked of the account or of one of its teams
+  (`gh api user/teams`), an assignment, a mention. The filter row shows
+  one reason alone; a reason's menu hides it (`inbox_muted` in `settings`).
+- `people.go`: reviewers (people and teams, code owners, verdicts),
+  participants and their pictures, decoded with a page's body, and the
+  details panel beside a conversation (⌥⌘I).
 - `guide.go`, `guide_view.go`: guided review, after codiff's walkthroughs:
   a digest of the diff with hunk aliases goes to an agent; its chapters of
   stops map back to hunks, the rest are other changes. Guides are kept in

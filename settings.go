@@ -94,7 +94,8 @@ func (w *Workspace) removeKey(cmd *command, slot int) {
 func (w *Workspace) preferences() map[string]string {
 	return map[string]string{"density": strconv.Itoa(w.density), "diff_layout": strconv.Itoa(w.diffLayout),
 		"diff_whitespace": strconv.Itoa(w.whitespace), "guide_agent": w.guideAgent,
-		"short_names": strconv.FormatBool(w.shortNames), "sidebar_width": strconv.Itoa(int(w.sidebarWidth))}
+		"short_names": strconv.FormatBool(w.shortNames), "sidebar_width": strconv.Itoa(int(w.sidebarWidth)),
+		"detail_panel": strconv.FormatBool(w.detailPanel), "inbox_muted": w.mutedSetting()}
 }
 
 func (w *Workspace) savePreferences() {
@@ -123,6 +124,8 @@ func (w *Workspace) applySettings(saved map[string]string) {
 		w.guideAgent = id
 	}
 	w.shortNames = saved["short_names"] == "true"
+	w.detailPanel = saved["detail_panel"] != "false"
+	w.loadMuted(saved["inbox_muted"])
 	if n, err := strconv.Atoi(saved["sidebar_width"]); err == nil {
 		w.sidebarWidth = float32(min(max(n, sidebarMinWidth), sidebarMaxWidth))
 	}

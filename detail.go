@@ -22,8 +22,9 @@ const issueBodyQuery = `query IssueBody($owner: String!, $name: String!, $number
       number title body url state stateReason createdAt updatedAt
       ` + authorFields + `
       labels(first: 20) { nodes { name color } }
-      assignees(first: 20) { nodes { login } }
+      assignees(first: 20) { nodes { login avatarUrl(size: 80) } }
       milestone { title }
+      ` + issuePeopleFields + `
       ` + reactionGroupFields + `
       comments { totalCount }
     }
@@ -51,8 +52,9 @@ const pullRequestBodyQuery = `query PullRequestBody($owner: String!, $name: Stri
       mergedAt mergedBy { login }
       ` + authorFields + `
       labels(first: 20) { nodes { name color } }
-      assignees(first: 20) { nodes { login } }
+      assignees(first: 20) { nodes { login avatarUrl(size: 80) } }
       milestone { title }
+      ` + prPeopleFields + `
       ` + reactionGroupFields + `
       ` + prCheckFields + `
       comments { totalCount }
